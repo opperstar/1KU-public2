@@ -1,0 +1,1090 @@
+diff --git a/index.cjs b/index.cjs
+index f132ea74a0dc8e612a16ad5a3200af4cf517f3d7..6d93518429a619622831bd0f8277b826124c0c59 100644
+--- a/index.cjs
++++ b/index.cjs
+@@ -299,14 +299,23 @@ function debounce(fn, wait) {
+   return debounced;
+ }
+ var styleRegistry = /* @__PURE__ */ new Map();
+-var _roots_dec, _targetRoot_dec, _sourceRoot_dec, _additionalRoots_dec, _a, _registeredRules, _init, _additionalRoots, _StyleInjector_instances, syncStyles_fn, inject_fn, injectStyleElement_fn, injectAdoptedSheet_fn;
+-var _StyleInjector = class _StyleInjector extends (_a = abstract.CorePlugin, _additionalRoots_dec = [state.reactive], _sourceRoot_dec = [state.derived], _targetRoot_dec = [state.derived], _roots_dec = [state.derived], _a) {
++function isAttached(root) {
++  return utilities.isShadowRoot(root) ? root.host.isConnected : root.defaultView != null;
++}
++var _roots_dec, _targetRoot_dec, _sourceRoot_dec, _additionalRoots_dec, _registeredRules_dec, _a, _init, _registeredRules, _additionalRoots, _retainedRoots, _injections, _StyleInjector_instances, syncStyles_fn, inject_fn, injectStyleElement_fn, injectAdoptedSheet_fn;
++var _StyleInjector = class _StyleInjector extends (_a = abstract.CorePlugin, _registeredRules_dec = [state.reactive], _additionalRoots_dec = [state.reactive], _sourceRoot_dec = [state.derived], _targetRoot_dec = [state.derived], _roots_dec = [state.derived], _a) {
+   constructor(manager, options) {
+     super(manager, options);
+     __runInitializers(_init, 5, this);
+     __privateAdd(this, _StyleInjector_instances);
+-    __privateAdd(this, _registeredRules, /* @__PURE__ */ new Set());
+-    __privateAdd(this, _additionalRoots, __runInitializers(_init, 8, this, /* @__PURE__ */ new Set())), __runInitializers(_init, 11, this);
++    __privateAdd(this, _registeredRules, __runInitializers(_init, 8, this, /* @__PURE__ */ new Map())), __runInitializers(_init, 11, this);
++    __privateAdd(this, _additionalRoots, __runInitializers(_init, 12, this, /* @__PURE__ */ new Set())), __runInitializers(_init, 15, this);
++    /**
++     * Roots that have taken part in a drag operation, where retained rules stay
++     * injected between drag operations.
++     */
++    __privateAdd(this, _retainedRoots, /* @__PURE__ */ new Set());
++    __privateAdd(this, _injections, /* @__PURE__ */ new Map());
+     this.registerEffect(__privateMethod(this, _StyleInjector_instances, syncStyles_fn));
+   }
+   /**
+@@ -316,10 +325,19 @@ var _StyleInjector = class _StyleInjector extends (_a = abstract.CorePlugin, _ad
+    *
+    * Returns a cleanup function that unregisters the rules.
+    */
+-  register(cssRules) {
+-    __privateGet(this, _registeredRules).add(cssRules);
++  register(cssRules, options) {
++    state.untracked(() => {
++      var _a5;
++      const rules = new Map(this.registeredRules);
++      rules.set(cssRules, (_a5 = options == null ? void 0 : options.retain) != null ? _a5 : false);
++      this.registeredRules = rules;
++    });
+     return () => {
+-      __privateGet(this, _registeredRules).delete(cssRules);
++      state.untracked(() => {
++        const rules = new Map(this.registeredRules);
++        rules.delete(cssRules);
++        this.registeredRules = rules;
++      });
+     };
+   }
+   /**
+@@ -341,14 +359,12 @@ var _StyleInjector = class _StyleInjector extends (_a = abstract.CorePlugin, _ad
+     };
+   }
+   get sourceRoot() {
+-    var _a5;
+     const { source } = this.manager.dragOperation;
+-    return utilities.getRoot((_a5 = source == null ? void 0 : source.element) != null ? _a5 : null);
++    return source?.element ? utilities.getRoot(source.element) : void 0;
+   }
+   get targetRoot() {
+-    var _a5;
+     const { target } = this.manager.dragOperation;
+-    return utilities.getRoot((_a5 = target == null ? void 0 : target.element) != null ? _a5 : null);
++    return target?.element ? utilities.getRoot(target.element) : void 0;
+   }
+   get roots() {
+     const { status } = this.manager.dragOperation;
+@@ -360,24 +376,72 @@ var _StyleInjector = class _StyleInjector extends (_a = abstract.CorePlugin, _ad
+     }
+     return /* @__PURE__ */ new Set();
+   }
++  destroy() {
++    for (const injected of __privateGet(this, _injections).values()) {
++      for (const cleanup of injected.values()) {
++        cleanup();
++      }
++    }
++    __privateGet(this, _injections).clear();
++    __privateGet(this, _retainedRoots).clear();
++    super.destroy();
++  }
+ };
+ _init = __decoratorStart(_a);
+ _registeredRules = new WeakMap();
+ _additionalRoots = new WeakMap();
++_retainedRoots = new WeakMap();
++_injections = new WeakMap();
+ _StyleInjector_instances = new WeakSet();
++/**
++ * Injects and removes only the rules whose target roots changed, so that a
++ * stylesheet that is still needed is never removed and added back.
++ */
+ syncStyles_fn = function() {
+-  const { roots } = this;
+-  const cleanups = [];
++  const { roots, registeredRules } = this;
+   for (const root of roots) {
+-    for (const cssRules of __privateGet(this, _registeredRules)) {
+-      cleanups.push(__privateMethod(this, _StyleInjector_instances, inject_fn).call(this, root, cssRules));
++    __privateGet(this, _retainedRoots).add(root);
++  }
++  const wanted = /* @__PURE__ */ new Map();
++  for (const root of __privateGet(this, _retainedRoots)) {
++    const active = roots.has(root);
++    if (!active && !isAttached(root)) {
++      __privateGet(this, _retainedRoots).delete(root);
++      continue;
++    }
++    for (const [cssRules, retain] of registeredRules) {
++      if (!active && !retain) continue;
++      let rules = wanted.get(root);
++      if (!rules) {
++        rules = /* @__PURE__ */ new Set();
++        wanted.set(root, rules);
++      }
++      rules.add(cssRules);
+     }
+   }
+-  return () => {
+-    for (const cleanup of cleanups) {
++  for (const [root, injected] of __privateGet(this, _injections)) {
++    const rules = wanted.get(root);
++    for (const [cssRules, cleanup] of injected) {
++      if (rules == null ? void 0 : rules.has(cssRules)) continue;
+       cleanup();
++      injected.delete(cssRules);
+     }
+-  };
++    if (injected.size === 0) {
++      __privateGet(this, _injections).delete(root);
++    }
++  }
++  for (const [root, rules] of wanted) {
++    let injected = __privateGet(this, _injections).get(root);
++    if (!injected) {
++      injected = /* @__PURE__ */ new Map();
++      __privateGet(this, _injections).set(root, injected);
++    }
++    for (const cssRules of rules) {
++      if (!injected.has(cssRules)) {
++        injected.set(cssRules, __privateMethod(this, _StyleInjector_instances, inject_fn).call(this, root, cssRules));
++      }
++    }
++  }
+ };
+ inject_fn = function(root, cssRules) {
+   let rootStyles = styleRegistry.get(root);
+@@ -483,6 +547,7 @@ injectAdoptedSheet_fn = function(root, rootStyles, cssRules) {
+     }
+   };
+ };
++__decorateElement(_init, 4, "registeredRules", _registeredRules_dec, _StyleInjector, _registeredRules);
+ __decorateElement(_init, 4, "additionalRoots", _additionalRoots_dec, _StyleInjector, _additionalRoots);
+ __decorateElement(_init, 2, "sourceRoot", _sourceRoot_dec, _StyleInjector);
+ __decorateElement(_init, 2, "targetRoot", _targetRoot_dec, _StyleInjector);
+@@ -875,7 +940,7 @@ var _Feedback = class _Feedback extends (_a2 = abstract.Plugin, _overlay_dec = [
+       current: {}
+     };
+     const styleInjector = manager.registry.plugins.get(StyleInjector);
+-    const unregisterStyles = styleInjector == null ? void 0 : styleInjector.register(CSS_RULES);
++    const unregisterStyles = styleInjector == null ? void 0 : styleInjector.register(CSS_RULES, { retain: true });
+     if (unregisterStyles) {
+       const originalDestroy = this.destroy.bind(this);
+       this.destroy = () => {
+@@ -950,6 +1015,8 @@ render_fn = function() {
+   } = elementStyles;
+   const feedbackTransition = transition.split(",").filter((t) => !/^\s*(transform|translate|scale)\b/.test(t)).join(",");
+   const parsedTransform = utilities.parseTransform(elementStyles);
++  const elementZoom = element.currentCSSZoom || 1;
++  const translateScale = elementZoom / (feedbackElement.currentCSSZoom || 1);
+   const initialTransformStyle = elementStyles.transform;
+   const clone = feedback === "clone";
+   const contentBox = boxSizing === "content-box";
+@@ -961,18 +1028,18 @@ render_fn = function() {
+   );
+   if (!initial.translate) {
+     if (this.overlay && parsedTransform) {
+-      initial.translate = { x: parsedTransform.x, y: parsedTransform.y };
++      initial.translate = { x: parsedTransform.x * translateScale, y: parsedTransform.y * translateScale };
+     } else if (translate !== "none") {
+       const parsedTranslate = utilities.parseTranslate(translate);
+       if (parsedTranslate) {
+-        initial.translate = parsedTranslate;
++        initial.translate = { x: parsedTranslate.x * translateScale, y: parsedTranslate.y * translateScale };
+       }
+     }
+   }
+   if (!initial.transformOrigin) {
+     const current = state.untracked(() => position.current);
+-    const visualLeft = left + ((_d2 = parsedTransform == null ? void 0 : parsedTransform.x) != null ? _d2 : 0);
+-    const visualTop = top + ((_e = parsedTransform == null ? void 0 : parsedTransform.y) != null ? _e : 0);
++    const visualLeft = left + ((_d2 = parsedTransform == null ? void 0 : parsedTransform.x) != null ? _d2 : 0) * elementZoom;
++    const visualTop = top + ((_e = parsedTransform == null ? void 0 : parsedTransform.y) != null ? _e : 0) * elementZoom;
+     initial.transformOrigin = {
+       x: (current.x - visualLeft * frameTransform.scaleX - frameTransform.x) / (width * frameTransform.scaleX),
+       y: (current.y - visualTop * frameTransform.scaleY - frameTransform.y) / (height * frameTransform.scaleY)
+diff --git a/index.d.cts b/index.d.cts
+index 6c012511955a7ca4f8fd9a8804aacc3ffe705a65..105c914923d553cb453c192b723dcb52ed16a212 100644
+--- a/index.d.cts
++++ b/index.d.cts
+@@ -349,8 +349,28 @@ type CleanupFunction = () => void;
+ interface StyleInjectorOptions {
+     nonce?: string;
+ }
++interface StyleRegistrationOptions {
++    /**
++     * Keep the rules injected in a root after the drag operation that required
++     * them ends, until the rules are unregistered or the plugin is destroyed.
++     *
++     * Adding or removing a stylesheet makes the browser recalculate styles for
++     * the entire document, so rules that are injected and removed on every drag
++     * add that cost to the start and end of each drag. Only retain rules that
++     * have no effect outside of a drag operation, such as rules scoped to
++     * `data-dnd-*` attributes.
++     *
++     * @default false
++     */
++    retain?: boolean;
++}
+ declare class StyleInjector extends CorePlugin<DragDropManager, StyleInjectorOptions> {
+     #private;
++    /**
++     * Registered CSS rules, mapped to whether they are retained between drag
++     * operations.
++     */
++    private accessor registeredRules;
+     private accessor additionalRoots;
+     constructor(manager: DragDropManager, options?: StyleInjectorOptions);
+     /**
+@@ -360,7 +380,7 @@ declare class StyleInjector extends CorePlugin<DragDropManager, StyleInjectorOpt
+      *
+      * Returns a cleanup function that unregisters the rules.
+      */
+-    register(cssRules: string): CleanupFunction;
++    register(cssRules: string, options?: StyleRegistrationOptions): CleanupFunction;
+     /**
+      * Adds an additional root to track for style injection.
+      * Returns a cleanup function that removes the root.
+@@ -369,6 +389,7 @@ declare class StyleInjector extends CorePlugin<DragDropManager, StyleInjectorOpt
+     private get sourceRoot();
+     private get targetRoot();
+     private get roots();
++    destroy(): void;
+     static configure: (options: StyleInjectorOptions) => _dnd_kit_abstract.PluginDescriptor<any, _dnd_kit_abstract.Plugin<any, StyleInjectorOptions>, typeof StyleInjector>;
+ }
+ 
+diff --git a/index.d.ts b/index.d.ts
+index 6c012511955a7ca4f8fd9a8804aacc3ffe705a65..105c914923d553cb453c192b723dcb52ed16a212 100644
+--- a/index.d.ts
++++ b/index.d.ts
+@@ -349,8 +349,28 @@ type CleanupFunction = () => void;
+ interface StyleInjectorOptions {
+     nonce?: string;
+ }
++interface StyleRegistrationOptions {
++    /**
++     * Keep the rules injected in a root after the drag operation that required
++     * them ends, until the rules are unregistered or the plugin is destroyed.
++     *
++     * Adding or removing a stylesheet makes the browser recalculate styles for
++     * the entire document, so rules that are injected and removed on every drag
++     * add that cost to the start and end of each drag. Only retain rules that
++     * have no effect outside of a drag operation, such as rules scoped to
++     * `data-dnd-*` attributes.
++     *
++     * @default false
++     */
++    retain?: boolean;
++}
+ declare class StyleInjector extends CorePlugin<DragDropManager, StyleInjectorOptions> {
+     #private;
++    /**
++     * Registered CSS rules, mapped to whether they are retained between drag
++     * operations.
++     */
++    private accessor registeredRules;
+     private accessor additionalRoots;
+     constructor(manager: DragDropManager, options?: StyleInjectorOptions);
+     /**
+@@ -360,7 +380,7 @@ declare class StyleInjector extends CorePlugin<DragDropManager, StyleInjectorOpt
+      *
+      * Returns a cleanup function that unregisters the rules.
+      */
+-    register(cssRules: string): CleanupFunction;
++    register(cssRules: string, options?: StyleRegistrationOptions): CleanupFunction;
+     /**
+      * Adds an additional root to track for style injection.
+      * Returns a cleanup function that removes the root.
+@@ -369,6 +389,7 @@ declare class StyleInjector extends CorePlugin<DragDropManager, StyleInjectorOpt
+     private get sourceRoot();
+     private get targetRoot();
+     private get roots();
++    destroy(): void;
+     static configure: (options: StyleInjectorOptions) => _dnd_kit_abstract.PluginDescriptor<any, _dnd_kit_abstract.Plugin<any, StyleInjectorOptions>, typeof StyleInjector>;
+ }
+ 
+diff --git a/index.js b/index.js
+index 3791186e08d435e2217ed2380d49e9ce83f41e8b..ba7558422e3d97807e29534b08c8197f7afbb588 100644
+--- a/index.js
++++ b/index.js
+@@ -298,14 +298,23 @@ function debounce(fn, wait) {
+   return debounced;
+ }
+ var styleRegistry = /* @__PURE__ */ new Map();
+-var _roots_dec, _targetRoot_dec, _sourceRoot_dec, _additionalRoots_dec, _a, _registeredRules, _init, _additionalRoots, _StyleInjector_instances, syncStyles_fn, inject_fn, injectStyleElement_fn, injectAdoptedSheet_fn;
+-var _StyleInjector = class _StyleInjector extends (_a = CorePlugin, _additionalRoots_dec = [reactive], _sourceRoot_dec = [derived], _targetRoot_dec = [derived], _roots_dec = [derived], _a) {
++function isAttached(root) {
++  return isShadowRoot(root) ? root.host.isConnected : root.defaultView != null;
++}
++var _roots_dec, _targetRoot_dec, _sourceRoot_dec, _additionalRoots_dec, _registeredRules_dec, _a, _init, _registeredRules, _additionalRoots, _retainedRoots, _injections, _StyleInjector_instances, syncStyles_fn, inject_fn, injectStyleElement_fn, injectAdoptedSheet_fn;
++var _StyleInjector = class _StyleInjector extends (_a = CorePlugin, _registeredRules_dec = [reactive], _additionalRoots_dec = [reactive], _sourceRoot_dec = [derived], _targetRoot_dec = [derived], _roots_dec = [derived], _a) {
+   constructor(manager, options) {
+     super(manager, options);
+     __runInitializers(_init, 5, this);
+     __privateAdd(this, _StyleInjector_instances);
+-    __privateAdd(this, _registeredRules, /* @__PURE__ */ new Set());
+-    __privateAdd(this, _additionalRoots, __runInitializers(_init, 8, this, /* @__PURE__ */ new Set())), __runInitializers(_init, 11, this);
++    __privateAdd(this, _registeredRules, __runInitializers(_init, 8, this, /* @__PURE__ */ new Map())), __runInitializers(_init, 11, this);
++    __privateAdd(this, _additionalRoots, __runInitializers(_init, 12, this, /* @__PURE__ */ new Set())), __runInitializers(_init, 15, this);
++    /**
++     * Roots that have taken part in a drag operation, where retained rules stay
++     * injected between drag operations.
++     */
++    __privateAdd(this, _retainedRoots, /* @__PURE__ */ new Set());
++    __privateAdd(this, _injections, /* @__PURE__ */ new Map());
+     this.registerEffect(__privateMethod(this, _StyleInjector_instances, syncStyles_fn));
+   }
+   /**
+@@ -315,10 +324,19 @@ var _StyleInjector = class _StyleInjector extends (_a = CorePlugin, _additionalR
+    *
+    * Returns a cleanup function that unregisters the rules.
+    */
+-  register(cssRules) {
+-    __privateGet(this, _registeredRules).add(cssRules);
++  register(cssRules, options) {
++    untracked(() => {
++      var _a5;
++      const rules = new Map(this.registeredRules);
++      rules.set(cssRules, (_a5 = options == null ? void 0 : options.retain) != null ? _a5 : false);
++      this.registeredRules = rules;
++    });
+     return () => {
+-      __privateGet(this, _registeredRules).delete(cssRules);
++      untracked(() => {
++        const rules = new Map(this.registeredRules);
++        rules.delete(cssRules);
++        this.registeredRules = rules;
++      });
+     };
+   }
+   /**
+@@ -340,14 +358,12 @@ var _StyleInjector = class _StyleInjector extends (_a = CorePlugin, _additionalR
+     };
+   }
+   get sourceRoot() {
+-    var _a5;
+     const { source } = this.manager.dragOperation;
+-    return getRoot((_a5 = source == null ? void 0 : source.element) != null ? _a5 : null);
++    return source?.element ? getRoot(source.element) : void 0;
+   }
+   get targetRoot() {
+-    var _a5;
+     const { target } = this.manager.dragOperation;
+-    return getRoot((_a5 = target == null ? void 0 : target.element) != null ? _a5 : null);
++    return target?.element ? getRoot(target.element) : void 0;
+   }
+   get roots() {
+     const { status } = this.manager.dragOperation;
+@@ -359,24 +375,72 @@ var _StyleInjector = class _StyleInjector extends (_a = CorePlugin, _additionalR
+     }
+     return /* @__PURE__ */ new Set();
+   }
++  destroy() {
++    for (const injected of __privateGet(this, _injections).values()) {
++      for (const cleanup of injected.values()) {
++        cleanup();
++      }
++    }
++    __privateGet(this, _injections).clear();
++    __privateGet(this, _retainedRoots).clear();
++    super.destroy();
++  }
+ };
+ _init = __decoratorStart(_a);
+ _registeredRules = new WeakMap();
+ _additionalRoots = new WeakMap();
++_retainedRoots = new WeakMap();
++_injections = new WeakMap();
+ _StyleInjector_instances = new WeakSet();
++/**
++ * Injects and removes only the rules whose target roots changed, so that a
++ * stylesheet that is still needed is never removed and added back.
++ */
+ syncStyles_fn = function() {
+-  const { roots } = this;
+-  const cleanups = [];
++  const { roots, registeredRules } = this;
+   for (const root of roots) {
+-    for (const cssRules of __privateGet(this, _registeredRules)) {
+-      cleanups.push(__privateMethod(this, _StyleInjector_instances, inject_fn).call(this, root, cssRules));
++    __privateGet(this, _retainedRoots).add(root);
++  }
++  const wanted = /* @__PURE__ */ new Map();
++  for (const root of __privateGet(this, _retainedRoots)) {
++    const active = roots.has(root);
++    if (!active && !isAttached(root)) {
++      __privateGet(this, _retainedRoots).delete(root);
++      continue;
++    }
++    for (const [cssRules, retain] of registeredRules) {
++      if (!active && !retain) continue;
++      let rules = wanted.get(root);
++      if (!rules) {
++        rules = /* @__PURE__ */ new Set();
++        wanted.set(root, rules);
++      }
++      rules.add(cssRules);
+     }
+   }
+-  return () => {
+-    for (const cleanup of cleanups) {
++  for (const [root, injected] of __privateGet(this, _injections)) {
++    const rules = wanted.get(root);
++    for (const [cssRules, cleanup] of injected) {
++      if (rules == null ? void 0 : rules.has(cssRules)) continue;
+       cleanup();
++      injected.delete(cssRules);
+     }
+-  };
++    if (injected.size === 0) {
++      __privateGet(this, _injections).delete(root);
++    }
++  }
++  for (const [root, rules] of wanted) {
++    let injected = __privateGet(this, _injections).get(root);
++    if (!injected) {
++      injected = /* @__PURE__ */ new Map();
++      __privateGet(this, _injections).set(root, injected);
++    }
++    for (const cssRules of rules) {
++      if (!injected.has(cssRules)) {
++        injected.set(cssRules, __privateMethod(this, _StyleInjector_instances, inject_fn).call(this, root, cssRules));
++      }
++    }
++  }
+ };
+ inject_fn = function(root, cssRules) {
+   let rootStyles = styleRegistry.get(root);
+@@ -482,6 +546,7 @@ injectAdoptedSheet_fn = function(root, rootStyles, cssRules) {
+     }
+   };
+ };
++__decorateElement(_init, 4, "registeredRules", _registeredRules_dec, _StyleInjector, _registeredRules);
+ __decorateElement(_init, 4, "additionalRoots", _additionalRoots_dec, _StyleInjector, _additionalRoots);
+ __decorateElement(_init, 2, "sourceRoot", _sourceRoot_dec, _StyleInjector);
+ __decorateElement(_init, 2, "targetRoot", _targetRoot_dec, _StyleInjector);
+@@ -874,7 +939,7 @@ var _Feedback = class _Feedback extends (_a2 = Plugin, _overlay_dec = [reactive]
+       current: {}
+     };
+     const styleInjector = manager.registry.plugins.get(StyleInjector);
+-    const unregisterStyles = styleInjector == null ? void 0 : styleInjector.register(CSS_RULES);
++    const unregisterStyles = styleInjector == null ? void 0 : styleInjector.register(CSS_RULES, { retain: true });
+     if (unregisterStyles) {
+       const originalDestroy = this.destroy.bind(this);
+       this.destroy = () => {
+@@ -949,6 +1014,8 @@ render_fn = function() {
+   } = elementStyles;
+   const feedbackTransition = transition.split(",").filter((t) => !/^\s*(transform|translate|scale)\b/.test(t)).join(",");
+   const parsedTransform = parseTransform(elementStyles);
++  const elementZoom = element.currentCSSZoom || 1;
++  const translateScale = elementZoom / (feedbackElement.currentCSSZoom || 1);
+   const initialTransformStyle = elementStyles.transform;
+   const clone = feedback === "clone";
+   const contentBox = boxSizing === "content-box";
+@@ -960,18 +1027,18 @@ render_fn = function() {
+   );
+   if (!initial.translate) {
+     if (this.overlay && parsedTransform) {
+-      initial.translate = { x: parsedTransform.x, y: parsedTransform.y };
++      initial.translate = { x: parsedTransform.x * translateScale, y: parsedTransform.y * translateScale };
+     } else if (translate !== "none") {
+       const parsedTranslate = parseTranslate(translate);
+       if (parsedTranslate) {
+-        initial.translate = parsedTranslate;
++        initial.translate = { x: parsedTranslate.x * translateScale, y: parsedTranslate.y * translateScale };
+       }
+     }
+   }
+   if (!initial.transformOrigin) {
+     const current = untracked(() => position.current);
+-    const visualLeft = left + ((_d2 = parsedTransform == null ? void 0 : parsedTransform.x) != null ? _d2 : 0);
+-    const visualTop = top + ((_e = parsedTransform == null ? void 0 : parsedTransform.y) != null ? _e : 0);
++    const visualLeft = left + ((_d2 = parsedTransform == null ? void 0 : parsedTransform.x) != null ? _d2 : 0) * elementZoom;
++    const visualTop = top + ((_e = parsedTransform == null ? void 0 : parsedTransform.y) != null ? _e : 0) * elementZoom;
+     initial.transformOrigin = {
+       x: (current.x - visualLeft * frameTransform.scaleX - frameTransform.x) / (width * frameTransform.scaleX),
+       y: (current.y - visualTop * frameTransform.scaleY - frameTransform.y) / (height * frameTransform.scaleY)
+diff --git a/package.json b/package.json
+index e8c73582767bed1e84a1fc23d446678445cb21b5..cc28e4f00fb912a5bab0d983fd258c6ef38ca70b 100644
+--- a/package.json
++++ b/package.json
+@@ -8,6 +8,8 @@
+   "sideEffects": false,
+   "license": "MIT",
+   "files": [
++    "sortable-animations.js",
++    "sortable-animations.cjs",
+     "LICENSE",
+     "README.md",
+     "index.js",
+diff --git a/sortable-animations.cjs b/sortable-animations.cjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..bbe37e9f1b4d1d0e3f07cb7777467246979a6113
+--- /dev/null
++++ b/sortable-animations.cjs
+@@ -0,0 +1,87 @@
++// dnd-kit #2156 cb59368 (MIT), plus optional 1KU diagnostic counters.
++var __defProp = Object.defineProperty;
++var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
++var __getOwnPropNames = Object.getOwnPropertyNames;
++var __hasOwnProp = Object.prototype.hasOwnProperty;
++var __export = (target, all) => {
++  for (var name in all)
++    __defProp(target, name, { get: all[name], enumerable: true });
++};
++var __copyProps = (to, from, except, desc) => {
++  if (from && typeof from === "object" || typeof from === "function") {
++    for (let key of __getOwnPropNames(from))
++      if (!__hasOwnProp.call(to, key) && key !== except)
++        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
++  }
++  return to;
++};
++var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
++var stdin_exports = {};
++__export(stdin_exports, {
++  observeSortableAnimation: () => observeSortableAnimation,
++  scheduleAnimation: () => scheduleAnimation,
++  startSortableDiagnostics: () => startSortableDiagnostics
++});
++module.exports = __toCommonJS(stdin_exports);
++let pending = [];
++function flush() {
++  const diagnostics = activeDiagnostics;
++  const started = diagnostics ? performance.now() : 0;
++  const animations = pending;
++  pending = [];
++  const prepared = animations.filter((animation) => animation.prepare());
++  const measured = prepared.filter((animation) => animation.measure());
++  if (diagnostics) {
++    diagnostics.batches++;
++    diagnostics.measurements += prepared.length;
++    diagnostics.scheduled += measured.length;
++  }
++  for (const animation of measured) {
++    animation.animate();
++  }
++  if (diagnostics) diagnostics.batchDurationMs += performance.now() - started;
++}
++function scheduleAnimation(animation) {
++  pending.push(animation);
++  if (pending.length === 1) {
++    queueMicrotask(flush);
++  }
++}
++let activeDiagnostics = null;
++function emptyDiagnostics() {
++  return {
++    batches: 0,
++    measurements: 0,
++    scheduled: 0,
++    started: 0,
++    finished: 0,
++    canceled: 0,
++    failed: 0,
++    active: 0,
++    peakActive: 0,
++    batchDurationMs: 0
++  };
++}
++function startSortableDiagnostics() {
++  if (activeDiagnostics) throw new Error("DND_DIAGNOSTICS_ALREADY_ACTIVE");
++  const counters = activeDiagnostics = emptyDiagnostics();
++  return { read: () => ({ ...counters }), stop: () => {
++    if (activeDiagnostics === counters) activeDiagnostics = null;
++  } };
++}
++function observeSortableAnimation(promise) {
++  const counters = activeDiagnostics;
++  if (!counters) return promise;
++  counters.started++;
++  counters.active++;
++  counters.peakActive = Math.max(counters.peakActive, counters.active);
++  void promise.then(() => {
++    counters.finished++;
++    counters.active--;
++  }, (cause) => {
++    if (cause?.name === "AbortError") counters.canceled++;
++    else counters.failed++;
++    counters.active--;
++  });
++  return promise;
++}
+diff --git a/sortable-animations.js b/sortable-animations.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..5b217a68387a9700118e0d6085f7ddcfc4858b15
+--- /dev/null
++++ b/sortable-animations.js
+@@ -0,0 +1,68 @@
++// dnd-kit #2156 cb59368 (MIT), plus optional 1KU diagnostic counters.
++let pending = [];
++function flush() {
++  const diagnostics = activeDiagnostics;
++  const started = diagnostics ? performance.now() : 0;
++  const animations = pending;
++  pending = [];
++  const prepared = animations.filter((animation) => animation.prepare());
++  const measured = prepared.filter((animation) => animation.measure());
++  if (diagnostics) {
++    diagnostics.batches++;
++    diagnostics.measurements += prepared.length;
++    diagnostics.scheduled += measured.length;
++  }
++  for (const animation of measured) {
++    animation.animate();
++  }
++  if (diagnostics) diagnostics.batchDurationMs += performance.now() - started;
++}
++function scheduleAnimation(animation) {
++  pending.push(animation);
++  if (pending.length === 1) {
++    queueMicrotask(flush);
++  }
++}
++let activeDiagnostics = null;
++function emptyDiagnostics() {
++  return {
++    batches: 0,
++    measurements: 0,
++    scheduled: 0,
++    started: 0,
++    finished: 0,
++    canceled: 0,
++    failed: 0,
++    active: 0,
++    peakActive: 0,
++    batchDurationMs: 0
++  };
++}
++function startSortableDiagnostics() {
++  if (activeDiagnostics) throw new Error("DND_DIAGNOSTICS_ALREADY_ACTIVE");
++  const counters = activeDiagnostics = emptyDiagnostics();
++  return { read: () => ({ ...counters }), stop: () => {
++    if (activeDiagnostics === counters) activeDiagnostics = null;
++  } };
++}
++function observeSortableAnimation(promise) {
++  const counters = activeDiagnostics;
++  if (!counters) return promise;
++  counters.started++;
++  counters.active++;
++  counters.peakActive = Math.max(counters.peakActive, counters.active);
++  void promise.then(() => {
++    counters.finished++;
++    counters.active--;
++  }, (cause) => {
++    if (cause?.name === "AbortError") counters.canceled++;
++    else counters.failed++;
++    counters.active--;
++  });
++  return promise;
++}
++export {
++  observeSortableAnimation,
++  scheduleAnimation,
++  startSortableDiagnostics
++};
+diff --git a/sortable.cjs b/sortable.cjs
+index 2e79126b64ac7dc7c1ef7a80d222fff0d77ee4e4..ad772058a5ea965f2530e0d1fd5b5f73c77e3b41 100644
+--- a/sortable.cjs
++++ b/sortable.cjs
+@@ -1,4 +1,5 @@
+ 'use strict';
++var { scheduleAnimation, observeSortableAnimation, startSortableDiagnostics } = require("./sortable-animations.cjs");
+ 
+ var state = require('@dnd-kit/state');
+ var abstract = require('@dnd-kit/abstract');
+@@ -749,43 +750,86 @@ var Sortable2 = class {
+         return;
+       }
+       manager.renderer.rendering.then(() => {
+-        const { element } = this;
+-        if (!element) {
+-          return;
+-        }
+-        for (const animation of element.getAnimations()) {
+-          if ("transitionProperty" in animation && (animation.transitionProperty === "transform" || animation.transitionProperty === "translate" || animation.transitionProperty === "scale")) {
+-            animation.cancel();
+-          }
+-        }
+-        const updatedShape = this.refreshShape();
+-        if (!updatedShape) {
+-          return;
+-        }
+-        const delta = {
+-          x: shape.boundingRectangle.left - updatedShape.boundingRectangle.left,
+-          y: shape.boundingRectangle.top - updatedShape.boundingRectangle.top
+-        };
+-        const { translate } = utilities.getComputedStyles(element);
+-        const currentTranslate = utilities.computeTranslate(element, translate, false);
+-        const finalTranslate = utilities.computeTranslate(element, translate);
+-        if (delta.x || delta.y) {
+-          const resolvedTransition = utilities.prefersReducedMotion(utilities.getWindow(element)) ? __spreadProps(__spreadValues({}, transition), { duration: 0 }) : transition;
+-          utilities.animateTransform({
+-            element,
+-            keyframes: {
+-              translate: [
+-                `${currentTranslate.x + delta.x}px ${currentTranslate.y + delta.y}px ${currentTranslate.z}`,
+-                `${finalTranslate.x}px ${finalTranslate.y}px ${finalTranslate.z}`
+-              ]
+-            },
+-            options: resolvedTransition
+-          }).then(() => {
+-            if (!manager.dragOperation.status.dragging) {
+-              this.droppable.shape = void 0;
++        let element;
++        let translate;
++
++        scheduleAnimation({
++          prepare: () => {
++            element = this.element;
++
++            if (!element) {
++              return false;
+             }
+-          });
+-        }
++
++            // Cancel CSS transitions on transform-related properties before measuring.
++            // These transitions (e.g. `transition: transform` from user CSS) would cause
++            // getBoundingClientRect() to return the mid-transition position rather than
++            // the element's final resting position, resulting in an incorrect delta.
++            for (const animation of element.getAnimations()) {
++              if (
++                'transitionProperty' in animation &&
++                (animation.transitionProperty === 'transform' ||
++                  animation.transitionProperty === 'translate' ||
++                  animation.transitionProperty === 'scale')
++              ) {
++                animation.cancel();
++              }
++            }
++
++            return true;
++          },
++          measure: () => {
++            const updatedShape = this.refreshShape();
++
++            if (!element || !updatedShape) {
++              return false;
++            }
++
++            const zoom = element.currentCSSZoom || 1;
++            const delta = {
++              x: (shape.boundingRectangle.left - updatedShape.boundingRectangle.left) / zoom,
++              y: (shape.boundingRectangle.top - updatedShape.boundingRectangle.top) / zoom,
++            };
++
++            if (!delta.x && !delta.y) {
++              return false;
++            }
++
++            const styles = utilities.getComputedStyles(element);
++            const currentTranslate = utilities.computeTranslate(
++              element,
++              styles.translate,
++              false
++            );
++            const finalTranslate = utilities.computeTranslate(element, styles.translate);
++
++            translate = [
++              `${currentTranslate.x + delta.x}px ${currentTranslate.y + delta.y}px ${currentTranslate.z}`,
++              `${finalTranslate.x}px ${finalTranslate.y}px ${finalTranslate.z}`,
++            ];
++
++            return true;
++          },
++          animate: () => {
++            if (!element || !translate) {
++              return;
++            }
++
++            const resolvedTransition = utilities.prefersReducedMotion(utilities.getWindow(element))
++              ? {...transition, duration: 0}
++              : transition;
++
++            observeSortableAnimation(utilities.animateTransform({
++              element,
++              keyframes: {translate},
++              options: resolvedTransition,
++            })).then(() => {
++              if (!manager.dragOperation.status.dragging) {
++                this.droppable.shape = undefined;
++              }
++            });
++          },
++        });
+       });
+     });
+   }
+@@ -973,5 +1017,6 @@ exports.SortableKeyboardPlugin = SortableKeyboardPlugin;
+ exports.defaultSortableTransition = defaultSortableTransition;
+ exports.isSortable = isSortable;
+ exports.isSortableOperation = isSortableOperation;
++exports.startSortableDiagnostics = startSortableDiagnostics;
+ //# sourceMappingURL=sortable.cjs.map
+ //# sourceMappingURL=sortable.cjs.map
+diff --git a/sortable.d.cts b/sortable.d.cts
+index 66c08f61a71a5eeda4196ff697b32409476053f3..6ec6a4d42e6ff789bd384b79e7fdcfa9f20ef73b 100644
+--- a/sortable.d.cts
++++ b/sortable.d.cts
+@@ -156,3 +156,6 @@ declare class SortableKeyboardPlugin extends Plugin<DragDropManager> {
+ }
+ 
+ export { OptimisticSortingPlugin, Sortable, type SortableDisabled, SortableDraggable, SortableDroppable, type SortableInput, SortableKeyboardPlugin, type SortableTransition, defaultSortableTransition, isSortable, isSortableOperation };
++
++/** 1KU diagnostic-only counters; does not own animations. */
++export declare function startSortableDiagnostics(): { read(): Record<string, number>; stop(): void };
+diff --git a/sortable.d.ts b/sortable.d.ts
+index 66c08f61a71a5eeda4196ff697b32409476053f3..6ec6a4d42e6ff789bd384b79e7fdcfa9f20ef73b 100644
+--- a/sortable.d.ts
++++ b/sortable.d.ts
+@@ -156,3 +156,6 @@ declare class SortableKeyboardPlugin extends Plugin<DragDropManager> {
+ }
+ 
+ export { OptimisticSortingPlugin, Sortable, type SortableDisabled, SortableDraggable, SortableDroppable, type SortableInput, SortableKeyboardPlugin, type SortableTransition, defaultSortableTransition, isSortable, isSortableOperation };
++
++/** 1KU diagnostic-only counters; does not own animations. */
++export declare function startSortableDiagnostics(): { read(): Record<string, number>; stop(): void };
+diff --git a/sortable.js b/sortable.js
+index 29f1dbfa879698088751840778705cd7c5e84bd8..3890cf7c42a6ece94eeb172eac17146239ce3c2a 100644
+--- a/sortable.js
++++ b/sortable.js
+@@ -1,3 +1,4 @@
++import { scheduleAnimation, observeSortableAnimation, startSortableDiagnostics } from "./sortable-animations.js";
+ import { WeakStore, effect, batch, untracked, reactive } from '@dnd-kit/state';
+ import { Plugin, resolveCustomizable } from '@dnd-kit/abstract';
+ import { closestCorners, defaultCollisionDetection } from '@dnd-kit/collision';
+@@ -747,43 +748,86 @@ var Sortable2 = class {
+         return;
+       }
+       manager.renderer.rendering.then(() => {
+-        const { element } = this;
+-        if (!element) {
+-          return;
+-        }
+-        for (const animation of element.getAnimations()) {
+-          if ("transitionProperty" in animation && (animation.transitionProperty === "transform" || animation.transitionProperty === "translate" || animation.transitionProperty === "scale")) {
+-            animation.cancel();
+-          }
+-        }
+-        const updatedShape = this.refreshShape();
+-        if (!updatedShape) {
+-          return;
+-        }
+-        const delta = {
+-          x: shape.boundingRectangle.left - updatedShape.boundingRectangle.left,
+-          y: shape.boundingRectangle.top - updatedShape.boundingRectangle.top
+-        };
+-        const { translate } = getComputedStyles(element);
+-        const currentTranslate = computeTranslate(element, translate, false);
+-        const finalTranslate = computeTranslate(element, translate);
+-        if (delta.x || delta.y) {
+-          const resolvedTransition = prefersReducedMotion(getWindow(element)) ? __spreadProps(__spreadValues({}, transition), { duration: 0 }) : transition;
+-          animateTransform({
+-            element,
+-            keyframes: {
+-              translate: [
+-                `${currentTranslate.x + delta.x}px ${currentTranslate.y + delta.y}px ${currentTranslate.z}`,
+-                `${finalTranslate.x}px ${finalTranslate.y}px ${finalTranslate.z}`
+-              ]
+-            },
+-            options: resolvedTransition
+-          }).then(() => {
+-            if (!manager.dragOperation.status.dragging) {
+-              this.droppable.shape = void 0;
++        let element;
++        let translate;
++
++        scheduleAnimation({
++          prepare: () => {
++            element = this.element;
++
++            if (!element) {
++              return false;
+             }
+-          });
+-        }
++
++            // Cancel CSS transitions on transform-related properties before measuring.
++            // These transitions (e.g. `transition: transform` from user CSS) would cause
++            // getBoundingClientRect() to return the mid-transition position rather than
++            // the element's final resting position, resulting in an incorrect delta.
++            for (const animation of element.getAnimations()) {
++              if (
++                'transitionProperty' in animation &&
++                (animation.transitionProperty === 'transform' ||
++                  animation.transitionProperty === 'translate' ||
++                  animation.transitionProperty === 'scale')
++              ) {
++                animation.cancel();
++              }
++            }
++
++            return true;
++          },
++          measure: () => {
++            const updatedShape = this.refreshShape();
++
++            if (!element || !updatedShape) {
++              return false;
++            }
++
++            const zoom = element.currentCSSZoom || 1;
++            const delta = {
++              x: (shape.boundingRectangle.left - updatedShape.boundingRectangle.left) / zoom,
++              y: (shape.boundingRectangle.top - updatedShape.boundingRectangle.top) / zoom,
++            };
++
++            if (!delta.x && !delta.y) {
++              return false;
++            }
++
++            const styles = getComputedStyles(element);
++            const currentTranslate = computeTranslate(
++              element,
++              styles.translate,
++              false
++            );
++            const finalTranslate = computeTranslate(element, styles.translate);
++
++            translate = [
++              `${currentTranslate.x + delta.x}px ${currentTranslate.y + delta.y}px ${currentTranslate.z}`,
++              `${finalTranslate.x}px ${finalTranslate.y}px ${finalTranslate.z}`,
++            ];
++
++            return true;
++          },
++          animate: () => {
++            if (!element || !translate) {
++              return;
++            }
++
++            const resolvedTransition = prefersReducedMotion(getWindow(element))
++              ? {...transition, duration: 0}
++              : transition;
++
++            observeSortableAnimation(animateTransform({
++              element,
++              keyframes: {translate},
++              options: resolvedTransition,
++            })).then(() => {
++              if (!manager.dragOperation.status.dragging) {
++                this.droppable.shape = undefined;
++              }
++            });
++          },
++        });
+       });
+     });
+   }
+@@ -963,6 +1007,6 @@ var SortableDroppable = class extends Droppable {
+   }
+ };
+ 
+-export { OptimisticSortingPlugin, Sortable2 as Sortable, SortableDraggable, SortableDroppable, SortableKeyboardPlugin, defaultSortableTransition, isSortable, isSortableOperation };
++export { OptimisticSortingPlugin, Sortable2 as Sortable, SortableDraggable, SortableDroppable, SortableKeyboardPlugin, defaultSortableTransition, isSortable, isSortableOperation, startSortableDiagnostics };
+ //# sourceMappingURL=sortable.js.map
+ //# sourceMappingURL=sortable.js.map
+diff --git a/utilities.cjs b/utilities.cjs
+index 7882140f83287425db627f2a990afb6d3c51b2f0..5dad9ba377fd91f18361c6e89952d3e0a8f295ba 100644
+--- a/utilities.cjs
++++ b/utilities.cjs
+@@ -277,7 +277,8 @@ function getRoot(target) {
+ 
+ // src/utilities/execution-context/prefersReducedMotion.ts
+ function prefersReducedMotion(window2) {
+-  return window2.matchMedia("(prefers-reduced-motion: reduce)").matches;
++  // 1KU: preserve defined DnD animations independently of OS settings.
++  return false;
+ }
+ 
+ // src/utilities/element/cloneElement.ts
+@@ -1332,17 +1333,28 @@ var DOMRectangle = class extends geometry.Rectangle {
+     let updated;
+     const computedStyles = getComputedStyles(element);
+     const parsedTransform = parseTransform(computedStyles);
++    const zoom = element.currentCSSZoom || 1;
++    const transformOrigin = zoom === 1 ? computedStyles.transformOrigin : computedStyles.transformOrigin.split(" ").map((value) => `${parseFloat(value) * zoom}px`).join(" ");
+     const scale = {
+       x: (_a = parsedTransform == null ? void 0 : parsedTransform.scaleX) != null ? _a : 1,
+       y: (_b = parsedTransform == null ? void 0 : parsedTransform.scaleY) != null ? _b : 1
+     };
+     const projectedTransform = getProjectedTransform(element, computedStyles);
++    // CSS translations are local units; DOM rectangles are already zoomed viewport units.
++    if (zoom !== 1) {
++      for (const transform of [parsedTransform, projectedTransform]) {
++        if (transform) {
++          transform.x *= zoom;
++          transform.y *= zoom;
++        }
++      }
++    }
+     resetAnimations == null ? void 0 : resetAnimations();
+     if (parsedTransform) {
+       updated = inverseTransform(
+         boundingRectangle,
+         parsedTransform,
+-        computedStyles.transformOrigin
++        transformOrigin
+       );
+       if (ignoreTransforms || projectedTransform) {
+         top = updated.top;
+@@ -1359,7 +1371,7 @@ var DOMRectangle = class extends geometry.Rectangle {
+       const projected = applyTransform(
+         updated,
+         projectedTransform,
+-        computedStyles.transformOrigin
++        transformOrigin
+       );
+       top = projected.top;
+       left = projected.left;
+diff --git a/utilities.js b/utilities.js
+index c9aec7dbb41948bf9a85205e13a04ef2f30634bc..b89ab77f551e6c583a9ea540b010af805f6b57f6 100644
+--- a/utilities.js
++++ b/utilities.js
+@@ -275,7 +275,8 @@ function getRoot(target) {
+ 
+ // src/utilities/execution-context/prefersReducedMotion.ts
+ function prefersReducedMotion(window2) {
+-  return window2.matchMedia("(prefers-reduced-motion: reduce)").matches;
++  // 1KU: preserve defined DnD animations independently of OS settings.
++  return false;
+ }
+ 
+ // src/utilities/element/cloneElement.ts
+@@ -1330,17 +1331,28 @@ var DOMRectangle = class extends Rectangle {
+     let updated;
+     const computedStyles = getComputedStyles(element);
+     const parsedTransform = parseTransform(computedStyles);
++    const zoom = element.currentCSSZoom || 1;
++    const transformOrigin = zoom === 1 ? computedStyles.transformOrigin : computedStyles.transformOrigin.split(" ").map((value) => `${parseFloat(value) * zoom}px`).join(" ");
+     const scale = {
+       x: (_a = parsedTransform == null ? void 0 : parsedTransform.scaleX) != null ? _a : 1,
+       y: (_b = parsedTransform == null ? void 0 : parsedTransform.scaleY) != null ? _b : 1
+     };
+     const projectedTransform = getProjectedTransform(element, computedStyles);
++    // CSS translations are local units; DOM rectangles are already zoomed viewport units.
++    if (zoom !== 1) {
++      for (const transform of [parsedTransform, projectedTransform]) {
++        if (transform) {
++          transform.x *= zoom;
++          transform.y *= zoom;
++        }
++      }
++    }
+     resetAnimations == null ? void 0 : resetAnimations();
+     if (parsedTransform) {
+       updated = inverseTransform(
+         boundingRectangle,
+         parsedTransform,
+-        computedStyles.transformOrigin
++        transformOrigin
+       );
+       if (ignoreTransforms || projectedTransform) {
+         top = updated.top;
+@@ -1357,7 +1369,7 @@ var DOMRectangle = class extends Rectangle {
+       const projected = applyTransform(
+         updated,
+         projectedTransform,
+-        computedStyles.transformOrigin
++        transformOrigin
+       );
+       top = projected.top;
+       left = projected.left;

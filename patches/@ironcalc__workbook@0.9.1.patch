@@ -1,0 +1,871 @@
+diff --git a/dist/IronCalc.d.ts b/dist/IronCalc.d.ts
+index 12850c8353fa95cb6dee3a8349edbe8a2277ac9b..f1eda81d945a12031ac7b86b0cc2a82e512af6c7 100644
+--- a/dist/IronCalc.d.ts
++++ b/dist/IronCalc.d.ts
+@@ -10,6 +10,10 @@ interface IronCalcProperties {
+     canEdit?: boolean;
+ }
+ export interface IronCalcHandle {
++    /** Commit the current draft through the native editor before search/save. */
++    commitEditing: () => void;
++    /** Repaint the existing workbook after a model view change. */
++    refresh: (revealSelection?: boolean) => void;
+     setLanguage: (language: string) => void;
+ }
+ declare const IronCalc: import("react").ForwardRefExoticComponent<IronCalcProperties & import("react").RefAttributes<IronCalcHandle>>;
+diff --git a/dist/cell-text-color.js b/dist/cell-text-color.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..ce88c3fb42c6ceeb1b131784fd20e0729b3c423b
+--- /dev/null
++++ b/dist/cell-text-color.js
+@@ -0,0 +1,33 @@
++// IronCalc PR #1560, b27dc8a19de9049e1496d5c833d442a6d6cf3d82. MIT OR Apache-2.0.
++function isDarkBackground(colorHex) {
++  const hex = colorHex.replace(/^#/, "");
++  if (!/^[0-9a-fA-F]{6}$/.test(hex)) {
++    return false;
++  }
++  const [red, green, blue] = [0, 2, 4].map(
++    (i) => Number.parseInt(hex.substring(i, i + 2), 16) / 255
++  );
++  return 0.2126 * red + 0.7152 * green + 0.0722 * blue < 0.5;
++}
++function lightTextColor(theme) {
++  return isDarkBackground(theme.backgroundColor) ? theme.defaultTextColor : "#FFFFFF";
++}
++function cellTextColor(color, resolved, theme, fill) {
++  const isText1 = Array.isArray(color) && color[0] === 1 && color[1] === 0;
++  const isAutomatic = isText1 || resolved.toLowerCase() === "#000000";
++  if (!isAutomatic || !isDarkBackground(fill ?? theme.backgroundColor)) {
++    return resolved;
++  }
++  return lightTextColor(theme);
++}
++function defaultCellTextColor(theme, fill) {
++  if (fill === null) {
++    return theme.defaultTextColor;
++  }
++  return isDarkBackground(fill) ? lightTextColor(theme) : theme.filledCellTextColor;
++}
++export {
++  cellTextColor,
++  defaultCellTextColor,
++  isDarkBackground
++};
+diff --git a/dist/components/Tooltip/Tooltip.d.ts b/dist/components/Tooltip/Tooltip.d.ts
+index 92cf140331ac04f52c0aff093415f5e2be2cdafd..121b16302e94bf8a4cc69568a717c55f2f1d9f6d 100644
+--- a/dist/components/Tooltip/Tooltip.d.ts
++++ b/dist/components/Tooltip/Tooltip.d.ts
+@@ -2,7 +2,7 @@ import { type ReactElement } from "react";
+ import "./tooltip.css";
+ /**
+  * Reusable Tooltip component
+- * Placed on top by default, fallbacks to bottom when there's no space
++ * Placed below controls in the embedded workbook's positioning container.
+  */
+ export interface TooltipProperties {
+     title: string;
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 7bd09d07187cbea8f11fa0d9eeb6f59f8ea63466..0175c275f12cbf91a5c30d5b1d156ff14b69d96d 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -26,3 +26,5 @@ export type { IronCalcHandle } from "./IronCalc";
+ export { darkThemeVariables } from "./theme";
+ export { IronCalc, IronCalcIcon, IronCalcIconWhite, IronCalcLogo, Model };
+ export declare const init: typeof initWasm;
++/** Change UI language without changing workbook formulas, locale or timezone. */
++export declare function setDisplayLanguage(language: string): Promise<unknown>;
+diff --git a/dist/ironcalc.js b/dist/ironcalc.js
+index 035368936b08d3f2c63151784a4e4c3d68634423..4dc065c3c2946164606e26946d4fa9b495c95f19 100644
+--- a/dist/ironcalc.js
++++ b/dist/ironcalc.js
+@@ -1,3 +1,6 @@
++import { cellTextColor, defaultCellTextColor } from "./cell-text-color.js";
++import translationZH from "./locale/zh_cn.json";
++import { useImperativeHandle as controllerHandle } from "react";
+ import e, { BorderStyle as t, BorderType as n, Model as r, columnNameFromNumber as i, columnNumberFromName as a, getAllTimezones as o, getSupportedLocales as s, getThemeList as c, getTokens as l, hexWithTintToRgb as u, quoteName as d } from "@ironcalc/wasm";
+ import f, { Fragment as p, cloneElement as m, createContext as h, forwardRef as g, useCallback as _, useContext as v, useEffect as y, useId as b, useImperativeHandle as x, useLayoutEffect as S, useMemo as C, useRef as w, useState as T } from "react";
+ import { I18nextProvider as E, useTranslation as D } from "react-i18next";
+@@ -10542,6 +10545,14 @@ function Wt(e, t) {
+ 	let n = t?.closest(".ic-root");
+ 	return n ? ut(e, n) : null;
+ }
++// Embedded popups share one viewport-to-portal coordinate conversion.
++function anchoredPosition(element, top, left) {
++	const parent = element.offsetParent, origin = parent?.getBoundingClientRect();
++	return {
++		top: top - (origin?.top ?? 0) - (parent?.clientTop ?? 0) + (parent?.scrollTop ?? 0),
++		left: left - (origin?.left ?? 0) - (parent?.clientLeft ?? 0) + (parent?.scrollLeft ?? 0)
++	};
++}
+ //#endregion
+ //#region src/components/Modal/ModalDialog.tsx
+ function Gt({ modalRef: e, titleId: t, onClose: n, onKeyDown: r, className: i, children: a }) {
+@@ -10887,13 +10898,10 @@ Xt.displayName = "Prompt";
+ //#region src/components/utils/useMenuPosition.ts
+ function Zt(e, t) {
+ 	let n = e.getBoundingClientRect(), r = t.offsetWidth, i = t.offsetHeight, a = window.innerWidth, o = window.innerHeight, s = o - n.bottom - 8, c = n.top - 8, l = s >= i + 4 || s >= c, u = n.left, d = u + r > a - 8 ? n.right - r : u, f = l ? n.bottom + 4 : n.top - i - 4;
+-	return d + r > a - 8 && (d = a - r - 8), d < 8 && (d = 8), f + i > o - 8 && (f = o - i - 8), f < 8 && (f = 8), {
+-		top: f,
+-		left: d
+-	};
++	return d + r > a - 8 && (d = a - r - 8), d < 8 && (d = 8), f + i > o - 8 && (f = o - i - 8), f < 8 && (f = 8), anchoredPosition(t, f, d);
+ }
+ function Qt(e, t) {
+-	let n = w(null), r = w(null), [i, a] = T({});
++	let n = w(null), r = w(null), [i, a] = T({ position: "absolute" });
+ 	return S(() => {
+ 		if (!e) return;
+ 		let i = t ?? n;
+@@ -10901,10 +10909,8 @@ function Qt(e, t) {
+ 			let e = i.current, t = r.current;
+ 			if (!e || !t) return;
+ 			let { top: n, left: o } = Zt(e, t);
+-			a({
+-				top: n,
+-				left: o
+-			});
++			a(previous => previous.top === n && previous.left === o
++				? previous : { top: n, left: o, position: "absolute" });
+ 		}
+ 		o();
+ 		let s = new ResizeObserver(o);
+@@ -12225,8 +12231,7 @@ var Zn = ({ value: e, color: t, onChange: n }) => {
+ function Qn(e, t) {
+ 	let n = e.getBoundingClientRect(), r = Math.max(t.offsetWidth, n.width), i = t.offsetHeight, a = window.innerWidth, o = window.innerHeight, s = o - n.bottom - 8, c = n.top - 8, l = s >= i + 4 || s >= c, u = n.left, d = u + r > a - 8 ? n.right - r : u, f = l ? n.bottom + 4 : n.top - i - 4;
+ 	return d + r > a - 8 && (d = a - r - 8), d < 8 && (d = 8), f + i > o - 8 && (f = o - i - 8), f < 8 && (f = 8), {
+-		top: f,
+-		left: d,
++		...anchoredPosition(t, f, d),
+ 		minWidth: n.width
+ 	};
+ }
+@@ -12243,18 +12248,22 @@ function $n({ value: e, options: t, onChange: n, id: r, name: i, size: a = "md",
+ 			document.removeEventListener("pointerdown", e);
+ 		};
+ 	}, []), y(() => {
+-		M && k.current[ee]?.focus();
++		if (!M) return;
++		const option = k.current[ee], list = O.current?.querySelector('[role="listbox"]');
++		if (!option || !list) return;
++		option.focus({ preventScroll: true });
++		const top = option.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop - list.clientTop;
++		if (top < list.scrollTop) list.scrollTop = top;
++		else if (top + option.offsetHeight > list.scrollTop + list.clientHeight)
++			list.scrollTop = top + option.offsetHeight - list.clientHeight;
+ 	}, [M, ee]), S(() => {
+ 		if (!M) return;
+ 		function e() {
+ 			let e = D.current, t = O.current;
+ 			if (!e || !t) return;
+ 			let { top: n, left: r, minWidth: i } = Qn(e, t);
+-			I({
+-				top: n,
+-				left: r,
+-				minWidth: i
+-			});
++			I(previous => previous.top === n && previous.left === r && previous.minWidth === i
++				? previous : { top: n, left: r, minWidth: i });
+ 		}
+ 		return e(), window.addEventListener("resize", e), window.addEventListener("scroll", e, !0), () => {
+ 			window.removeEventListener("resize", e), window.removeEventListener("scroll", e, !0);
+@@ -12275,14 +12284,14 @@ function $n({ value: e, options: t, onChange: n, id: r, name: i, size: a = "md",
+ 		o
+ 	]);
+ 	function ne() {
+-		N(!1), D.current?.focus();
++		N(!1), D.current?.focus({ preventScroll: true });
+ 	}
+ 	function re() {
+ 		d || t.length === 0 || N((e) => !e);
+ 	}
+ 	function ie(e) {
+ 		let r = t[e];
+-		r && (n(r.value), N(!1), D.current?.focus());
++		r && (n(r.value), N(!1), D.current?.focus({ preventScroll: true }));
+ 	}
+ 	function ae(e) {
+ 		if (!(d || t.length === 0 || M)) switch (e.key) {
+@@ -12360,7 +12369,7 @@ function $n({ value: e, options: t, onChange: n, id: r, name: i, size: a = "md",
+ 					M ? Wt(/* @__PURE__ */ G("div", {
+ 						ref: O,
+ 						className: "ic-dropdown-menu-wrapper",
+-						style: F,
++						style: { ...F, position: "absolute" },
+ 						children: /* @__PURE__ */ G("div", {
+ 							id: x,
+ 							className: "ic-dropdown-menu",
+@@ -12408,11 +12417,8 @@ $n.displayName = "Select";
+ //#endregion
+ //#region src/components/Tooltip/useTooltipPosition.ts
+ function er(e, t) {
+-	let n = e.getBoundingClientRect(), r = t.offsetWidth, i = t.offsetHeight, a = window.innerWidth, o = n.left + n.width / 2 - r / 2, s = n.top - i - 6;
+-	return s < 8 && (s = n.bottom + 6), o + r > a - 8 && (o = a - r - 8), o < 8 && (o = 8), {
+-		top: s,
+-		left: o
+-	};
++	let n = e.getBoundingClientRect(), r = t.offsetWidth, a = window.innerWidth, o = n.left + n.width / 2 - r / 2;
++	return o + r > a - 8 && (o = a - r - 8), o < 8 && (o = 8), anchoredPosition(t, n.bottom + 6, o);
+ }
+ function tr(e) {
+ 	let t = w(null), n = w(null), [r, i] = T({});
+@@ -12464,7 +12470,7 @@ function Z({ title: e, children: t }) {
+ 		role: "tooltip",
+ 		className: "ic-tooltip",
+ 		"data-visible": r,
+-		style: s,
++		style: { ...s, position: "absolute" },
+ 		children: e
+ 	}), a.current)] });
+ }
+@@ -17134,17 +17140,17 @@ var Q = /* @__PURE__ */ function(e) {
+ //#endregion
+ //#region src/components/Menu/useAnchorPosition.ts
+ function wa(e, t) {
+-	let n = w(null), [r, i] = T({});
++	let n = w(null), [r, i] = T({ position: "absolute" });
+ 	return S(() => {
+ 		if (!e || !t) return;
+ 		function r() {
+ 			let e = n.current;
+ 			if (!e || !t) return;
+ 			let r = e.offsetWidth, a = e.offsetHeight, o = window.innerWidth, s = window.innerHeight, c = t.x, l = t.y;
+-			l + a > s - 8 && (t.flipY === void 0 ? t.y - a > 8 && (l = t.y - a) : l = t.flipY - a), c + r > o - 8 && (c = t.flipX === void 0 ? o - r - 8 : t.flipX - r), c < 8 && (c = 8), l + a > s - 8 && (l = s - a - 8), l < 8 && (l = 8), i({
+-				top: l,
+-				left: c
+-			});
++			l + a > s - 8 && (t.flipY === void 0 ? t.y - a > 8 && (l = t.y - a) : l = t.flipY - a), c + r > o - 8 && (c = t.flipX === void 0 ? o - r - 8 : t.flipX - r), c < 8 && (c = 8), l + a > s - 8 && (l = s - a - 8), l < 8 && (l = 8);
++			const position = anchoredPosition(e, l, c);
++			i(previous => previous.top === position.top && previous.left === position.left
++				? previous : { ...position, position: "absolute" });
+ 		}
+ 		return r(), window.addEventListener("resize", r), window.addEventListener("scroll", r, !0), () => {
+ 			window.removeEventListener("resize", r), window.removeEventListener("scroll", r, !0);
+@@ -18374,7 +18380,7 @@ var Ya = [
+ 		delimiterChar: ";"
+ 	}
+ }, $a = (e) => Za[e] ?? e, eo = (e) => {
+-	let { t } = D(), n = s(), r = o(), [i, a] = T(e.initialLocale), [c, l] = T(e.initialTimezone), [u, d] = T(e.initialLanguage);
++	let { t } = D(), n = C(s, []), r = C(o, []), [i, a] = T(e.initialLocale), [c, l] = T(e.initialTimezone), [u, d] = T(e.initialLanguage);
+ 	return y(() => {
+ 		a(e.initialLocale), l(e.initialTimezone), d(e.initialLanguage);
+ 	}, [
+@@ -21001,8 +21007,9 @@ var es = window.devicePixelRatio || 1, ts = class {
+ 		return i;
+ 	}
+ 	getFontStyle(e) {
+-		let t = e.font?.sz || 13, n = `${t}px ${this.theme.cellFontFamily}`, r = e.fill.color ? this.theme.filledCellTextColor : this.theme.defaultTextColor;
+-		return e.font && (e.font.color && (r = this.model.resolveColor(e.font.color)), n = e.font.b ? `bold ${n}` : `400 ${n}`, e.font.i && (n = `italic ${n}`)), {
++		const fill = e.fill.color ? this.model.resolveColor(e.fill.color) : null;
++		let t = e.font?.sz || 13, n = `${t}px ${this.theme.cellFontFamily}`, r = defaultCellTextColor(this.theme, fill);
++		return e.font && (e.font.color && (r = cellTextColor(e.font.color, this.model.resolveColor(e.font.color), this.theme, fill)), n = e.font.b ? `bold ${n}` : `400 ${n}`, e.font.i && (n = `italic ${n}`)), {
+ 			font: n,
+ 			color: r,
+ 			fontSize: t
+@@ -22019,14 +22026,21 @@ var os = (e) => {
+ };
+ //#endregion
+ //#region src/components/Worksheet/Worksheet.tsx
+-function cs() {
+-	let [e, t] = T([0, 0]);
++function cs(ref) {
++	let [size, setSize] = T([0, 0]);
+ 	return S(() => {
+-		function e() {
+-			t([window.innerWidth, window.innerHeight]);
+-		}
+-		return window.addEventListener("resize", e), e(), () => window.removeEventListener("resize", e);
+-	}, []), e;
++		const element = ref.current;
++		if (!element) return;
++		// An embedded worksheet follows its container, not the outer browser window.
++		const resize = () => {
++			const width = element.clientWidth, height = element.clientHeight;
++			setSize(previous => previous[0] === width && previous[1] === height ? previous : [width, height]);
++		};
++		const observer = new element.ownerDocument.defaultView.ResizeObserver(resize);
++		observer.observe(element);
++		resize();
++		return () => observer.disconnect();
++	}, [ref]), size;
+ }
+ var ls = g((e, t) => {
+ 	let n = w(null), r = w(null), a = w(null), o = w(null), s = w(null), c = w(null), l = w(null), u = w(null), d = w(null), f = w(null), p = w(null), m = w(null), h = w(null), [g, _] = T(!1), [v, b] = T(!1), [S, C] = T(!1), [E, O] = T(null), [k, A] = T(null), [j, M] = T(!1), [N, ee] = T(""), [P, F] = T(null), [I, te] = T(!1), [ne, re] = T(""), ie = w(!1), L = w(null), [R, ae] = T(null), oe = w(null), se = () => {
+@@ -22037,11 +22051,11 @@ var ls = g((e, t) => {
+ 		oe.current === null && (oe.current = setTimeout(() => {
+ 			oe.current = null, ae(null);
+ 		}, 300));
+-	}, { model: z, workbookState: B, refresh: V, canEdit: ue, onCut: de, onCopy: fe, onPaste: pe } = e, { t: H } = D(), [me, he] = cs();
++	}, { model: z, workbookState: B, refresh: V, canEdit: ue, onCut: de, onCopy: fe, onPaste: pe } = e, { t: H } = D(), [me, he] = cs(r);
+ 	x(t, () => ({ getCanvas: () => h.current })), y(() => {
+ 		let e = n.current, t = f.current, i = p.current, g = m.current, _ = r.current, v = c.current, y = l.current, b = u.current, x = d.current, S = o.current;
+ 		if (!e || !t || !i || !g || !_ || !v || !y || !x || !a.current || !S || !b || !e.closest(".ic-root")) return;
+-		z.setWindowWidth(me - 37), z.setWindowHeight(he - 190);
++		z.setWindowWidth(me), z.setWindowHeight(he);
+ 		let C = new ts({
+ 			width: _.clientWidth,
+ 			height: _.clientHeight,
+@@ -23162,8 +23176,13 @@ var ps = (e) => {
+ 		},
+ 		root: a
+ 	});
++	const didMount = w(false);
+ 	y(() => {
+-		a.current && (n.getEditingCell() || O());
++		const root = a.current, active = root?.ownerDocument.activeElement;
++		const first = !didMount.current;
++		didMount.current = true;
++		// Repaints must not steal focus from the host's search or other external controls.
++		if (root && !n.getEditingCell() && (first || active === root.ownerDocument.body || root.contains(active))) O();
+ 	});
+ 	let H = _(() => {
+ 		let { row: e, column: n, range: [r, i, a, o] } = t.getSelectedView();
+@@ -23197,6 +23216,26 @@ var ps = (e) => {
+ 			column: n
+ 		});
+ 	};
++	controllerHandle(e.controllerRef, () => ({
++		commitEditing() {
++			const cell = n.getEditingCell();
++			if (cell) {
++				t.setUserInput(cell.sheet, cell.row, cell.column, n.getEditingText());
++				n.clearEditingCell();
++				l(value => value + 1);
++			}
++		},
++		refresh(revealSelection = false) {
++            const canvas = o.current?.getCanvas();
++            if (revealSelection && canvas) {
++                const { row, column } = t.getSelectedView();
++                const { topLeftCell, bottomRightCell } = canvas.getVisibleCells();
++                if (row < topLeftCell.row || row > bottomRightCell.row || column < topLeftCell.column || column > bottomRightCell.column)
++                    t.setTopLeftVisibleCell(row, column);
++            }
++            l(value => value + 1);
++        }
++	}));
+ 	return /* @__PURE__ */ K("div", {
+ 		className: `ic-workbook-container${r ? "" : " ic-workbook-container--readonly"}`,
+ 		ref: a,
+@@ -24467,6 +24506,7 @@ var ps = (e) => {
+ 		wrap_text: "Wrap text"
+ 	}
+ }, gs = {
++	"zh-CN": { translation: translationZH },
+ 	"en-US": { translation: hs },
+ 	"en-GB": { translation: hs },
+ 	"es-ES": { translation: {
+@@ -25841,12 +25881,17 @@ var ps = (e) => {
+ }, _s = ft.createInstance({
+ 	resources: gs,
+ 	lng: "en-US",
++	fallbackLng: "en-US",
+ 	interpolation: { escapeValue: !1 }
+ }), vs = g(({ themeVariables: e, model: t, rootContainer: n, canEdit: r = !0 }, i) => {
+-	let a = n ?? document.body;
++	let a = n ?? document.body, controllerRef = w(null), workbookState = w(null);
++	workbookState.current ??= new Jo();
+ 	return y(() => (a.classList.contains("ic-root") && console.warn("rootContainer already in use:", a), a.classList.add("ic-root"), () => a.classList.remove("ic-root")), [a]), S(() => {
+ 		if (e) return zn(e, a), () => Bn(a);
+-	}, [a, e]), x(i, () => ({ setLanguage(e) {
++	}, [a, e]), x(i, () => ({
++		commitEditing() { controllerRef.current?.commitEditing(); },
++		refresh(revealSelection) { controllerRef.current?.refresh(revealSelection); },
++		setLanguage(e) {
+ 		if (_s.language !== e) {
+ 			_s.changeLanguage(e);
+ 			let n = e.split("-")[0];
+@@ -25858,13 +25903,20 @@ var ps = (e) => {
+ 			i18n: _s,
+ 			children: /* @__PURE__ */ G(ps, {
+ 				model: t,
+-				workbookState: new Jo(),
++				workbookState: workbookState.current,
++				controllerRef,
+ 				canEdit: r
+ 			})
+ 		})
+ 	});
+ });
+ vs.displayName = "IronCalc";
++const displayLanguages = { __proto__: null, en: "en-US", de: "de-DE", es: "es-ES", fr: "fr-FR", it: "it-IT", zh: "zh-CN", "zh-cn": "zh-CN", "zh-hans": "zh-CN" };
++function setDisplayLanguage(language) {
++	const code = language.toLowerCase().replaceAll("_", "-");
++	const exact = code === "en-gb" ? "en-GB" : displayLanguages[code];
++	return _s.changeLanguage(exact ?? (code.startsWith("zh-") ? "en-US" : displayLanguages[code.split("-")[0]]) ?? "en-US");
++}
+ //#endregion
+ //#region src/index.ts
+ var ys = async (t) => {
+@@ -25872,4 +25924,4 @@ var ys = async (t) => {
+ 	return await _s.init(), await n;
+ };
+ //#endregion
+-export { q as Button, Pi as Checkbox, Yt as Confirm, J as IconButton, Y as Input, vs as IronCalc, Et as IronCalcIcon, Dt as IronCalcIconWhite, Ot as IronCalcLogo, Oa as Menu, go as MenuDivider, $ as MenuItem, ka as MenuItemWithSubmenu, r as Model, Aa as Switch, Xi as ToggleButton, Z as Tooltip, Rn as darkThemeVariables, ys as init };
++export { q as Button, Pi as Checkbox, Yt as Confirm, J as IconButton, Y as Input, vs as IronCalc, Et as IronCalcIcon, Dt as IronCalcIconWhite, Ot as IronCalcLogo, Oa as Menu, go as MenuDivider, $ as MenuItem, ka as MenuItemWithSubmenu, r as Model, Aa as Switch, Xi as ToggleButton, Z as Tooltip, Rn as darkThemeVariables, ys as init, setDisplayLanguage };
+diff --git a/dist/locale/zh_cn.json b/dist/locale/zh_cn.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..323a4add6e1b68f94a8c3420f4df7c278c49efc6
+--- /dev/null
++++ b/dist/locale/zh_cn.json
+@@ -0,0 +1,460 @@
++{
++  "color_picker": {
++    "add": "添加新颜色",
++    "apply": "添加颜色",
++    "cancel": "取消",
++    "default": "默认",
++    "no_fill": "无填充",
++    "recent": "最近使用",
++    "standard_colors": "标准颜色",
++    "themed_colors": "主题颜色",
++    "title": "颜色选择器"
++  },
++  "common": {
++    "apply": "应用",
++    "cancel": "取消"
++  },
++  "conditional_formatting": {
++    "add_new_rule": "添加新规则",
++    "apply": "应用更改",
++    "apply_preset": "应用预设样式",
++    "apply_to": "应用于",
++    "apply_to_placeholder": "例如 A1:B10",
++    "apply_to_range": "区域",
++    "back_to_list": "返回列表",
++    "cancel": "取消",
++    "color_scale_maximum": "最大值",
++    "color_scale_midpoint": "中间值",
++    "color_scale_minimum": "最小值",
++    "color_scale_settings": "设置",
++    "color_scale_type_formula": "公式",
++    "color_scale_type_max": "最大值",
++    "color_scale_type_min": "最小值",
++    "color_scale_type_none": "无",
++    "color_scale_type_number": "数字",
++    "color_scale_type_percent": "百分比",
++    "color_scale_type_percentile": "百分位",
++    "data_bars_gradient_fill": "渐变填充",
++    "data_bars_maximum": "最大值",
++    "data_bars_minimum": "最小值",
++    "data_bars_negative": "负值",
++    "data_bars_positive": "正值",
++    "data_bars_preferences": "偏好设置",
++    "data_bars_settings": "设置",
++    "data_bars_show_value": "显示单元格值",
++    "data_bars_solid_fill": "实心填充",
++    "data_bars_type_automatic": "自动",
++    "default_styles": "预设",
++    "delete_rule": "删除规则",
++    "desc_cell_value": "单元格值{{op}}",
++    "desc_cell_value_between": "单元格值介于 {{value}} 和 {{value2}} 之间",
++    "desc_cell_value_not_between": "单元格值不介于 {{value}} 和 {{value2}} 之间",
++    "desc_color_scale": "色阶",
++    "desc_data_bars": "数据条",
++    "desc_date": "日期{{op}}",
++    "desc_date_between": "日期介于 {{value}} 和 {{value2}} 之间",
++    "desc_date_not_between": "日期不介于 {{value}} 和 {{value2}} 之间",
++    "desc_formula": "公式：{{value}}",
++    "desc_op_begins_with": "开头为",
++    "desc_op_between": "介于",
++    "desc_op_contains": "包含",
++    "desc_op_does_not_contain": "不包含",
++    "desc_op_ends_with": "结尾为",
++    "desc_op_equals": "等于",
++    "desc_op_in_last_7_days": "在过去七天内",
++    "desc_op_in_next_7_days": "在未来七天内",
++    "desc_op_last_month": "在上个月",
++    "desc_op_last_week": "在上周",
++    "desc_op_last_year": "在去年",
++    "desc_op_next_month": "在下个月",
++    "desc_op_next_week": "在下周",
++    "desc_op_next_year": "在明年",
++    "desc_op_not_between": "不介于",
++    "desc_op_this_month": "在本月",
++    "desc_op_this_week": "在本周",
++    "desc_op_this_year": "在今年",
++    "desc_op_today": "为今天",
++    "desc_op_tomorrow": "为明天",
++    "desc_op_yesterday": "为昨天",
++    "desc_text": "文本{{op}}",
++    "desc_text_value": "文本{{op}}“{{value}}”",
++    "duplicate_rule": "复制规则",
++    "edit_rule": "编辑规则",
++    "empty_message1": "尚无条件格式规则。",
++    "empty_message2": "点击“添加”即可创建。",
++    "filter_label": "显示",
++    "filter_selection": "所选区域",
++    "filter_this_sheet": "当前工作表",
++    "format_rules": "格式规则",
++    "format_style": "格式样式",
++    "formula_error_invalid": "公式无效",
++    "formula_error_must_start_with_equals": "公式必须以 = 开头",
++    "formula_placeholder": "例如 =A1>0",
++    "highlight_cells_if": "突出显示符合以下条件的单元格…",
++    "icon_sets_else": "否则",
++    "icon_sets_icons": "图标",
++    "icon_sets_mode_preset": "图标集",
++    "icon_sets_ratings": "评级",
++    "icon_sets_settings": "设置",
++    "icon_sets_show_value": "显示单元格值",
++    "icon_sets_when_value_is": "当值为",
++    "move_down": "降低优先级",
++    "move_up": "提高优先级",
++    "new": "添加",
++    "no_search_results": "没有符合搜索条件的规则。",
++    "op_begins_with": "开头为",
++    "op_between": "介于",
++    "op_contains": "包含",
++    "op_does_not_contain": "不包含",
++    "op_does_not_equal": "不等于",
++    "op_ends_with": "结尾为",
++    "op_equals": "等于",
++    "op_greater_than": "大于",
++    "op_greater_than_or_equal": "大于或等于",
++    "op_in_last_7_days": "过去七天",
++    "op_in_next_7_days": "未来七天",
++    "op_last_month": "上个月",
++    "op_last_week": "上周",
++    "op_last_year": "去年",
++    "op_less_than": "小于",
++    "op_less_than_or_equal": "小于或等于",
++    "op_next_month": "下个月",
++    "op_next_week": "下周",
++    "op_next_year": "明年",
++    "op_not_between": "不介于",
++    "op_this_month": "本月",
++    "op_this_week": "本周",
++    "op_this_year": "今年",
++    "op_today": "今天",
++    "op_tomorrow": "明天",
++    "op_yesterday": "昨天",
++    "rule_type_blanks": "空白单元格",
++    "rule_type_cell_value": "单元格值…",
++    "rule_type_date": "日期…",
++    "rule_type_duplicate_values": "重复值",
++    "rule_type_errors": "错误值",
++    "rule_type_formula": "公式",
++    "rule_type_no_blanks": "非空白单元格",
++    "rule_type_no_errors": "非错误值",
++    "rule_type_text": "文本…",
++    "rule_type_unique_values": "唯一值",
++    "rule_value_placeholder": "值",
++    "search_placeholder": "搜索…",
++    "stop_if_true": "条件为真则停止",
++    "tab_classic": "规则",
++    "tab_color_scale": "色阶",
++    "tab_data_bars": "数据条",
++    "tab_icon_sets": "图标",
++    "title": "条件格式",
++    "use_selection": "使用所选区域"
++  },
++  "context_menu": {
++    "cell": {
++      "copy": "复制",
++      "cut": "剪切",
++      "delete": "删除…",
++      "delete_column": "列“{{column}}”",
++      "delete_row": "行“{{row}}”",
++      "insert": "插入…",
++      "insert_column_left": "左侧列",
++      "insert_column_right": "右侧列",
++      "insert_row_above": "上方行",
++      "insert_row_below": "下方行",
++      "paste": "粘贴"
++    },
++    "column_header": {
++      "delete_column": "删除列“{{column}}”",
++      "delete_columns": "删除列 {{columnStart}} 至 {{columnEnd}}",
++      "freeze_columns": "冻结至列“{{column}}”",
++      "hide_column": "隐藏列“{{column}}”",
++      "hide_columns": "隐藏列 {{columnStart}} 至 {{columnEnd}}",
++      "insert_columns_after": "在右侧插入 {{count}} 列",
++      "insert_columns_before": "在左侧插入 {{count}} 列",
++      "move_columns_left": "向左移动列",
++      "move_columns_right": "向右移动列",
++      "set_column_width": "设置列宽",
++      "show_hidden_columns": "显示隐藏的列",
++      "unfreeze_columns": "取消冻结列"
++    },
++    "row_header": {
++      "delete_row": "删除行“{{row}}”",
++      "delete_rows": "删除行 {{rowStart}} 至 {{rowEnd}}",
++      "freeze_rows": "冻结至行“{{row}}”",
++      "hide_row": "隐藏行“{{row}}”",
++      "hide_rows": "隐藏行 {{rowStart}} 至 {{rowEnd}}",
++      "insert_rows_above": "在上方插入 {{count}} 行",
++      "insert_rows_below": "在下方插入 {{count}} 行",
++      "move_rows_down": "向下移动行",
++      "move_rows_up": "向上移动行",
++      "set_row_height": "设置行高",
++      "show_hidden_rows": "显示隐藏的行",
++      "unfreeze_rows": "取消冻结行"
++    }
++  },
++  "error_dialog": {
++    "error_autofill": "无法自动填充",
++    "error_autofill_array": "填充区域不能覆盖数组公式的一部分。",
++    "error_autofill_merged": "填充区域不能覆盖合并单元格的一部分。",
++    "error_clipboard_paste": "剪贴板访问被拒绝。请在浏览器中允许访问剪贴板。",
++    "error_deleting_cells": "删除单元格失败",
++    "error_deleting_columns": "删除列失败",
++    "error_deleting_rows": "删除行失败",
++    "error_editing_formula": "编辑公式时出错",
++    "error_inserting_columns": "插入列失败",
++    "error_inserting_rows": "插入行失败",
++    "error_merging_cells": "无法合并单元格",
++    "error_merging_cells_content": "所选区域中只能有一个单元格包含内容。",
++    "error_moving_columns": "移动列失败",
++    "error_moving_rows": "移动行失败",
++    "error_paste": "无法粘贴",
++    "error_paste_merged": "粘贴区域不能覆盖合并单元格的一部分。"
++  },
++  "formula_bar": {
++    "manage_named_ranges": "管理命名区域"
++  },
++  "link_dialog": {
++    "body_placeholder": "正文（可选）",
++    "cell_reference_placeholder": "单元格引用",
++    "close": "关闭",
++    "delete": "删除",
++    "document_tab": "文档链接",
++    "email_placeholder": "电子邮件地址",
++    "email_tab": "电子邮件",
++    "external_tab": "外部链接",
++    "invalid_email": "请输入有效的电子邮件地址",
++    "invalid_reference": "请输入有效的单元格引用",
++    "invalid_url": "请输入有效的网址",
++    "label_placeholder": "显示文本",
++    "save": "保存",
++    "subject_placeholder": "主题（可选）",
++    "title_add": "添加链接",
++    "title_edit": "编辑链接",
++    "tooltip_placeholder": "提示文字（可选）",
++    "url_placeholder": "网址"
++  },
++  "link_tooltip": {
++    "break": "取消链接",
++    "copy": "复制链接",
++    "edit": "编辑链接"
++  },
++  "name_manager_dialog": {
++    "add_new_range": "添加新区域",
++    "apply": "应用更改",
++    "back_to_list": "返回列表",
++    "cancel": "取消",
++    "default_range_prefix": "区域",
++    "delete": "删除区域",
++    "edit": "编辑区域",
++    "edit_range": "编辑区域",
++    "empty_message1": "尚无命名区域。",
++    "empty_message2": "点击“添加”即可创建。",
++    "enter_formula": "输入公式",
++    "enter_range_name": "输入区域名称",
++    "global": "（全局）",
++    "new": "添加",
++    "new_named_range": "新建命名区域",
++    "no_search_results": "没有符合搜索条件的命名区域。",
++    "range_name": "区域名称",
++    "refers_to": "引用位置",
++    "scope_filter_all": "全部",
++    "scope_filter_current": "当前工作表",
++    "scope_filter_global": "全局",
++    "scope_helper": "命名区域的作用域决定其可用范围。",
++    "scope_label": "作用域",
++    "search_placeholder": "搜索…",
++    "title": "命名区域",
++    "use_selection": "使用所选区域",
++    "workbook": "工作簿"
++  },
++  "named_styles": {
++    "accent_1": "强调色 1",
++    "accent_2": "强调色 2",
++    "accent_3": "强调色 3",
++    "accent_4": "强调色 4",
++    "accent_5": "强调色 5",
++    "accent_6": "强调色 6",
++    "add_new_style": "添加",
++    "alignment_label": "对齐方式",
++    "apply": "应用",
++    "back_to_list": "返回列表",
++    "background_color_label": "背景颜色",
++    "border_label": "边框",
++    "cancel": "取消",
++    "category_data_and_model": "数据与模型",
++    "category_good_bad_neutral": "好、差和中性",
++    "category_number_format": "数字格式",
++    "category_themed_cell_styles": "主题单元格样式",
++    "category_titles_and_headings": "标题",
++    "custom_format_placeholder": "例如 #,##0.00 或 \"€\"#,##0",
++    "custom_format_required": "自定义格式不能为空",
++    "default_name_prefix": "样式",
++    "delete_style": "删除样式",
++    "empty_message1": "尚无自定义样式。",
++    "empty_message2": "点击“添加”即可创建。",
++    "fill_label": "填充",
++    "font_label": "字体",
++    "font_style_label": "样式",
++    "format_label": "格式",
++    "horizontal_align_label": "水平",
++    "line_style_label": "线型",
++    "manage_styles": "管理样式",
++    "name_already_exists": "已存在同名样式",
++    "name_label": "名称",
++    "name_placeholder": "样式名称",
++    "new_style": "新建样式",
++    "number_label": "数字",
++    "panel_title": "单元格样式",
++    "section_custom": "自定义",
++    "section_theme": "主题",
++    "style_properties": "样式属性",
++    "update_style": "编辑样式",
++    "vertical_align_label": "垂直"
++  },
++  "navigation": {
++    "add_sheet": "添加工作表",
++    "sheet_list": "工作表列表"
++  },
++  "num_fmt": {
++    "cancel": "取消",
++    "close": "关闭对话框",
++    "save": "保存",
++    "title": "自定义数字格式"
++  },
++  "regional_settings": {
++    "language": {
++      "display_language": {
++        "de": "德语",
++        "en": "英语",
++        "es": "西班牙语",
++        "fr": "法语",
++        "it": "意大利语"
++      }
++    },
++    "locale": {
++      "delimiter_comma": "逗号",
++      "delimiter_semicolon": "分号",
++      "locale_example1": "数字",
++      "locale_example2": "日期和时间",
++      "locale_example3": "公式分隔符",
++      "locale_label": "区域格式",
++      "title": "区域格式"
++    },
++    "open_regional_settings": "打开区域设置",
++    "timezone": {
++      "timezone_helper": "修改此设置会影响日期和时间相关函数，包括 TODAY() 和 NOW()。",
++      "timezone_label": "时区",
++      "title": "时区"
++    },
++    "title": "区域设置"
++  },
++  "right_drawer": {
++    "close": "关闭",
++    "resize_drawer": "调整侧栏宽度"
++  },
++  "sheet_delete": {
++    "cancel": "取消",
++    "confirm": "是，删除工作表",
++    "message": "将删除工作表“{{sheetName}}”。",
++    "title": "确定吗？"
++  },
++  "sheet_tab": {
++    "change_color": "更改颜色",
++    "delete": "删除",
++    "duplicate": "创建副本",
++    "hide_sheet": "隐藏工作表",
++    "move_left": "向左移动",
++    "move_right": "向右移动",
++    "open_menu": "打开工作表菜单",
++    "rename": "重命名"
++  },
++  "themes": {
++    "accent_color_label": "强调色 {{n}}",
++    "apply": "应用",
++    "back_to_list": "返回列表",
++    "bg_color_label": "背景",
++    "cancel": "取消",
++    "custom_theme_name": "自定义",
++    "customize_theme": "自定义主题",
++    "dark_color_label": "深色",
++    "fol_hlink_color_label": "已访问的超链接",
++    "hlink_color_label": "超链接",
++    "light_color_label": "浅色",
++    "manage_themes": "管理主题",
++    "panel_title": "主题",
++    "text_color_label": "文本"
++  },
++  "toolbar": {
++    "add_link": "插入链接",
++    "align_center": "居中对齐",
++    "align_left": "左对齐",
++    "align_right": "右对齐",
++    "bold": "加粗",
++    "borders": {
++      "all": "所有边框",
++      "bottom": "下框线",
++      "clear": "清除边框",
++      "color": "边框颜色",
++      "horizontal": "水平框线",
++      "inner": "内部框线",
++      "left": "左框线",
++      "outer": "外侧框线",
++      "right": "右框线",
++      "style": "边框样式",
++      "title": "边框",
++      "top": "上框线",
++      "vertical": "垂直框线"
++    },
++    "clear_formatting": "清除格式",
++    "conditional_formatting": "条件格式",
++    "copy_styles": "格式刷",
++    "currency": "设为货币格式",
++    "decimal_places_decrease": "减少小数位数",
++    "decimal_places_increase": "增加小数位数",
++    "decrease_font_size": "减小字号",
++    "download_png": "下载为 PNG",
++    "fill_color": "填充颜色",
++    "font_color": "字体颜色",
++    "font_size": "字号",
++    "format_menu": {
++      "auto": "自动",
++      "currency_eur": "欧元 (EUR)",
++      "currency_eur_example": "€",
++      "currency_gbp": "英镑 (GBP)",
++      "currency_gbp_example": "£",
++      "currency_usd": "美元 (USD)",
++      "currency_usd_example": "$",
++      "custom": "自定义",
++      "date_long": "长日期",
++      "date_short": "短日期",
++      "number": "数字",
++      "percentage": "百分比",
++      "percentage_example": "10%"
++    },
++    "format_number": "设置数字格式",
++    "increase_font_size": "增大字号",
++    "italic": "斜体",
++    "merge_cells": "合并单元格",
++    "merge_menu": {
++      "merge": "合并单元格",
++      "merge_across": "跨列合并",
++      "merge_center": "合并后居中",
++      "merge_down": "向下合并",
++      "unmerge": "取消合并单元格"
++    },
++    "named_styles": "单元格样式",
++    "percentage": "设为百分比格式",
++    "redo": "重做",
++    "scroll_left": "向左滚动",
++    "scroll_right": "向右滚动",
++    "selected_png": "将所选区域导出为 PNG",
++    "show_hide_grid_lines": "显示或隐藏网格线",
++    "strike_through": "删除线",
++    "themes": "主题",
++    "underline": "下划线",
++    "undo": "撤销",
++    "vertical_align_bottom": "底端对齐",
++    "vertical_align_middle": "垂直居中",
++    "vertical_align_top": "顶端对齐",
++    "wrap_text": "自动换行"
++  }
++}

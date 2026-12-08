@@ -1,0 +1,46 @@
+diff --git a/es6/zIndex/zIndexSelectors.js b/es6/zIndex/zIndexSelectors.js
+index 75e7fc2490474823caa008f9aa07d0dfa9899606..7f1704013494a5a1d160b4e90524df634a9eb502 100644
+--- a/es6/zIndex/zIndexSelectors.js
++++ b/es6/zIndex/zIndexSelectors.js
+@@ -8,7 +8,8 @@ import { DefaultZIndexes } from './DefaultZIndexes';
+  *
+  * It also returns undefined in case the z-index portal has not been rendered yet.
+  */
+-export var selectZIndexPortalElement = createSelector(state => state.zIndex.zIndexMap, (_, zIndex) => zIndex, (_, _zIndex, isPanorama) => isPanorama, (zIndexMap, zIndex, isPanorama) => {
++export var selectZIndexPortalElement = (state, zIndex, isPanorama) => {
++  var zIndexMap = state.zIndex.zIndexMap;
+   if (zIndex == null) {
+     return undefined;
+   }
+@@ -20,7 +21,7 @@ export var selectZIndexPortalElement = createSelector(state => state.zIndex.zInd
+     return entry.panoramaElement;
+   }
+   return entry.element;
+-});
++};
+ export var selectAllRegisteredZIndexes = createSelector(state => state.zIndex.zIndexMap, zIndexMap => {
+   var allNumbers = Object.keys(zIndexMap).map(zIndexStr => parseInt(zIndexStr, 10)).concat(Object.values(DefaultZIndexes));
+   var uniqueNumbers = Array.from(new Set(allNumbers));
+diff --git a/lib/zIndex/zIndexSelectors.js b/lib/zIndex/zIndexSelectors.js
+index 37d6f683611946742c1ee6aca4994296ba749d95..43ad74a45588ac52b84713c78a1b35e0b0d6453f 100644
+--- a/lib/zIndex/zIndexSelectors.js
++++ b/lib/zIndex/zIndexSelectors.js
+@@ -13,7 +13,8 @@ var _DefaultZIndexes = require("./DefaultZIndexes");
+  *
+  * It also returns undefined in case the z-index portal has not been rendered yet.
+  */
+-var selectZIndexPortalElement = exports.selectZIndexPortalElement = (0, _reselect.createSelector)(state => state.zIndex.zIndexMap, (_, zIndex) => zIndex, (_, _zIndex, isPanorama) => isPanorama, (zIndexMap, zIndex, isPanorama) => {
++var selectZIndexPortalElement = exports.selectZIndexPortalElement = (state, zIndex, isPanorama) => {
++  var zIndexMap = state.zIndex.zIndexMap;
+   if (zIndex == null) {
+     return undefined;
+   }
+@@ -25,7 +26,7 @@ var selectZIndexPortalElement = exports.selectZIndexPortalElement = (0, _reselec
+     return entry.panoramaElement;
+   }
+   return entry.element;
+-});
++};
+ var selectAllRegisteredZIndexes = exports.selectAllRegisteredZIndexes = (0, _reselect.createSelector)(state => state.zIndex.zIndexMap, zIndexMap => {
+   var allNumbers = Object.keys(zIndexMap).map(zIndexStr => parseInt(zIndexStr, 10)).concat(Object.values(_DefaultZIndexes.DefaultZIndexes));
+   var uniqueNumbers = Array.from(new Set(allNumbers));

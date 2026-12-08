@@ -1,0 +1,56 @@
+diff --git a/overlayscrollbars.cjs b/overlayscrollbars.cjs
+index d525618a..66cfec9c 100644
+--- a/overlayscrollbars.cjs
++++ b/overlayscrollbars.cjs
+@@ -686,7 +686,8 @@ const getScrollCoordinatesPercent = ({T: t, k: n}, o) => {
+ };
+ 
+ const focusElement = t => {
+-  if (t && t.focus) {
++  // Keeping the same focused element needs no native focus/layout flush.
++  if (t && t.focus && t !== getFocusedElement()) {
+     t.focus({
+       preventScroll: true,
+       focusVisible: false
+diff --git a/overlayscrollbars.cjs.js b/overlayscrollbars.cjs.js
+index a5f8dae8..e36b81bc 100644
+--- a/overlayscrollbars.cjs.js
++++ b/overlayscrollbars.cjs.js
+@@ -686,7 +686,8 @@ const getScrollCoordinatesPercent = ({T: t, k: n}, o) => {
+ };
+ 
+ const focusElement = t => {
+-  if (t && t.focus) {
++  // Keeping the same focused element needs no native focus/layout flush.
++  if (t && t.focus && t !== getFocusedElement()) {
+     t.focus({
+       preventScroll: true,
+       focusVisible: false
+diff --git a/overlayscrollbars.esm.js b/overlayscrollbars.esm.js
+index 7b2549cb..b48972df 100644
+--- a/overlayscrollbars.esm.js
++++ b/overlayscrollbars.esm.js
+@@ -680,7 +680,8 @@ const getScrollCoordinatesPercent = ({T: t, k: n}, o) => {
+ };
+ 
+ const focusElement = t => {
+-  if (t && t.focus) {
++  // Keeping the same focused element needs no native focus/layout flush.
++  if (t && t.focus && t !== getFocusedElement()) {
+     t.focus({
+       preventScroll: true,
+       focusVisible: false
+diff --git a/overlayscrollbars.mjs b/overlayscrollbars.mjs
+index 5e4420d1..042e60f1 100644
+--- a/overlayscrollbars.mjs
++++ b/overlayscrollbars.mjs
+@@ -680,7 +680,8 @@ const getScrollCoordinatesPercent = ({T: t, k: n}, o) => {
+ };
+ 
+ const focusElement = t => {
+-  if (t && t.focus) {
++  // Keeping the same focused element needs no native focus/layout flush.
++  if (t && t.focus && t !== getFocusedElement()) {
+     t.focus({
+       preventScroll: true,
+       focusVisible: false

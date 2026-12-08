@@ -1,0 +1,49 @@
+packages:
+  - '.'
+allowBuilds:
+  esbuild: true
+  '@parcel/watcher': true
+  exifreader: false
+autoInstallPeers: true
+strictPeerDependencies: true
+saveExact: false
+savePrefix: '^'
+minimumReleaseAge: 0
+verifyDepsBeforeRun: error
+
+overrides:
+  # #79/T2: the editor and XLSX IO must share one engine, not two WASM instances.
+  '@ironcalc/workbook@0.9.1>@ironcalc/wasm': 'npm:@ironcalc/wasm-xlsx@0.9.1'
+  # Development-only CodeMirror cohort follows obsidian SDK peerDependencies.
+  '@codemirror/state': 6.7.6
+  '@codemirror/view': 6.43.13
+  '@zbsearch/searchbox-react@4.0.0>@zbsearch/searchbox-core': 4.0.0
+  '@zbsearch/searchbox-core@4.0.0>@zbsearch/highlight': 4.0.0
+
+onlyBuiltDependencies:
+  - esbuild
+
+packageExtensions:
+  '@ironcalc/workbook@0.9.1':
+    peerDependenciesMeta:
+      # SDK imports are mapped to the existing Tabler Icon Owner by the build.
+      lucide-react:
+        optional: true
+
+patchedDependencies:
+  '@base-ui/react@1.7.0': patches/@base-ui__react@1.7.0.patch
+  # @hard-rule #47/#53: this version-bound patch preserves approved drag animations.
+  # Unrelated upgrades must not remove/replace it or change reduced-motion behavior;
+  # named drag authorization and lifecycle §8.9.47.13 apply to package/lock/patch changes.
+  '@dnd-kit/dom@0.5.0': patches/@dnd-kit__dom@0.5.0.patch
+  '@ironcalc/workbook@0.9.1': patches/@ironcalc__workbook@0.9.1.patch
+  '@libmedia/avplayer@1.3.1': patches/@libmedia__avplayer@1.3.1.patch
+  '@tanstack/query-core@5.104.1': patches/@tanstack__query-core@5.104.1.patch
+  '@tanstack/table-core@9.2.6': patches/@tanstack__table-core@9.2.6.patch
+  cacache@21.0.1: patches/cacache@21.0.1.patch
+  motion-dom@14.0.0: patches/motion-dom@14.0.0.patch
+  overlayscrollbars@2.17.0: patches/overlayscrollbars@2.17.0.patch
+  pica@10.0.3: patches/pica@10.0.3.patch
+  react-dom@19.3.0: patches/react-dom@19.3.0.patch
+  recharts@3.10.1: patches/recharts@3.10.1.patch
+  subsrt-ts@2.1.2: patches/subsrt-ts@2.1.2.patch

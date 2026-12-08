@@ -1,0 +1,132 @@
+diff --git a/dist/pica.js b/dist/pica.js
+index fc02d599e64ff988d6be05f52c2d3fc8b7757612..b798fd88afc2219407f42c0ec5d902bca49ef7bf 100644
+--- a/dist/pica.js
++++ b/dist/pica.js
+@@ -798,7 +798,11 @@ https://github.com/nodeca/pica
+ 			this.acquired[descriptor.id] = descriptor;
+ 			return {
+ 				value: descriptor.value,
+-				release: () => this.release(descriptor)
++				release: () => this.release(descriptor),
++				discard: () => {
++					delete this.acquired[descriptor.id];
++					descriptor.destroy();
++				}
+ 			};
+ 		}
+ 		release(descriptor) {
+@@ -1285,7 +1289,13 @@ https://github.com/nodeca/pica
+ 			}
+ 			{
+ 				const objectURL = window.URL.createObjectURL(new Blob([WORKER_SRC], { type: "text/javascript" }));
+-				const worker = new Worker(objectURL);
++				let worker;
++				try {
++					worker = new Worker(objectURL);
++				} catch (error) {
++					window.URL.revokeObjectURL(objectURL);
++					throw error;
++				}
+ 				return {
+ 					value: worker,
+ 					destroy() {
+@@ -1302,12 +1312,31 @@ https://github.com/nodeca/pica
+ 			return new Promise((resolve, reject) => {
+ 				const w = this.__workersPool.acquire();
+ 				if (opts && opts.cancelToken) opts.cancelToken.catch((err) => reject(err));
+-				w.value.onmessage = (ev) => {
++				const worker = w.value;
++				const clear = () => { worker.onmessage = worker.onerror = worker.onmessageerror = null; };
++				const fail = (error) => {
++					clear();
++					try {
++						w.discard();
++					} catch (cleanupError) {
++						reject(new AggregateError([error, cleanupError], "Pica: worker cleanup failed"));
++						return;
++					}
++					reject(error);
++				};
++				worker.onmessage = (ev) => {
++					clear();
+ 					w.release();
+ 					if (ev.data.err) reject(ev.data.err);
+ 					else resolve(ev.data);
+ 				};
+-				w.value.postMessage(Object.assign({ method }, payload || {}), transfer || []);
++				worker.onerror = (ev) => fail(ev.error || new Error(ev.message || "Pica: worker failed"));
++				worker.onmessageerror = () => fail(new Error("Pica: worker message failed"));
++				try {
++					worker.postMessage(Object.assign({ method }, payload || {}), transfer || []);
++				} catch (error) {
++					fail(error);
++				}
+ 			});
+ 		}
+ 		__invokeResize(tileJob, ctx) {
+diff --git a/dist/pica.mjs b/dist/pica.mjs
+index 09f65463980f77324dd82f90962362ba67c66951..bd3487a146d276ef2c4583e75dbb16d399a299fc 100644
+--- a/dist/pica.mjs
++++ b/dist/pica.mjs
+@@ -795,7 +795,11 @@ var Pool = class {
+ 		this.acquired[descriptor.id] = descriptor;
+ 		return {
+ 			value: descriptor.value,
+-			release: () => this.release(descriptor)
++			release: () => this.release(descriptor),
++			discard: () => {
++				delete this.acquired[descriptor.id];
++				descriptor.destroy();
++			}
+ 		};
+ 	}
+ 	release(descriptor) {
+@@ -1282,7 +1286,13 @@ var Pica = class {
+ 		}
+ 		{
+ 			const objectURL = window.URL.createObjectURL(new Blob([WORKER_SRC], { type: "text/javascript" }));
+-			const worker = new Worker(objectURL);
++			let worker;
++			try {
++				worker = new Worker(objectURL);
++			} catch (error) {
++				window.URL.revokeObjectURL(objectURL);
++				throw error;
++			}
+ 			return {
+ 				value: worker,
+ 				destroy() {
+@@ -1299,12 +1309,31 @@ var Pica = class {
+ 		return new Promise((resolve, reject) => {
+ 			const w = this.__workersPool.acquire();
+ 			if (opts && opts.cancelToken) opts.cancelToken.catch((err) => reject(err));
+-			w.value.onmessage = (ev) => {
++			const worker = w.value;
++			const clear = () => { worker.onmessage = worker.onerror = worker.onmessageerror = null; };
++			const fail = (error) => {
++				clear();
++				try {
++					w.discard();
++				} catch (cleanupError) {
++					reject(new AggregateError([error, cleanupError], "Pica: worker cleanup failed"));
++					return;
++				}
++				reject(error);
++			};
++			worker.onmessage = (ev) => {
++				clear();
+ 				w.release();
+ 				if (ev.data.err) reject(ev.data.err);
+ 				else resolve(ev.data);
+ 			};
+-			w.value.postMessage(Object.assign({ method }, payload || {}), transfer || []);
++			worker.onerror = (ev) => fail(ev.error || new Error(ev.message || "Pica: worker failed"));
++			worker.onmessageerror = () => fail(new Error("Pica: worker message failed"));
++			try {
++				worker.postMessage(Object.assign({ method }, payload || {}), transfer || []);
++			} catch (error) {
++				fail(error);
++			}
+ 		});
+ 	}
+ 	__invokeResize(tileJob, ctx) {

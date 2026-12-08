@@ -1,0 +1,51 @@
+name: 1KU folder import recovery
+on:
+  push:
+    branches:
+      - codex/ingestion-recovery-ci-20261208
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: ${{ matrix.os }} / ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: ARM64
+            node_arch: arm64
+          - os: ubuntu-24.04
+            arch: X64
+            node_arch: x64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.18.0'
+          package-manager-cache: false
+      - name: Verify runner and install locked dependencies
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+          EXPECTED_NODE_ARCH: ${{ matrix.node_arch }}
+        run: |
+          test "$RUNNER_ARCH" = "$EXPECTED_ARCH"
+          test "$(node -p process.arch)" = "$EXPECTED_NODE_ARCH"
+          uname -sm
+          node -p "process.platform + '/' + process.arch + ' ' + process.version"
+          mkdir -p .build/ci-tmp tmp-verify/ci
+          export TMPDIR="$PWD/.build/ci-tmp" TMP="$PWD/.build/ci-tmp" TEMP="$PWD/.build/ci-tmp"
+          npm install --global --prefix "$PWD/.build/ci-tools" --cache "$PWD/.build/npm-cache" pnpm@11.18.0
+          export PATH="$PWD/.build/ci-tools/bin:$PATH"
+          pnpm install --frozen-lockfile
+      - name: Run focused folder import and filesystem regressions
+        run: |
+          export TMPDIR="$PWD/tmp-verify/ci" TMP="$PWD/tmp-verify/ci" TEMP="$PWD/tmp-verify/ci"
+          node .github/run-ingestion-tests.mjs

@@ -1,0 +1,15 @@
+diff --git a/lib/verify.js b/lib/verify.js
+index 8e2226458fded2ef46dfe6f654536eef5ce23239..32d2cdf72238aab0e971f9af77b762c483c7a2d4 100644
+--- a/lib/verify.js
++++ b/lib/verify.js
+@@ -159,7 +159,9 @@ async function verifyContent (filepath, sri) {
+     const { size } = await stat(filepath)
+     contentInfo.size = size
+     contentInfo.valid = true
+-    await ssri.checkStream(new fsm.ReadStream(filepath), sri)
++    await ssri.checkStream(new fsm.ReadStream(filepath, {
++      readSize: Math.max(1, Math.min(size, 16 * 1024 * 1024)),
++    }), sri)
+   } catch (err) {
+     if (err.code === 'ENOENT') {
+       return { size: 0, valid: false }

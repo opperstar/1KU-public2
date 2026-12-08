@@ -1,0 +1,24 @@
+diff --git a/dist/cjs/index.js b/dist/cjs/index.js
+index 35f46e6b9a7031f5d4bb15896c60c90f44bda122..6cd4fd8e7ed069fc44725b31f2c03cfd33cf11d0 100644
+--- a/dist/cjs/index.js
++++ b/dist/cjs/index.js
+@@ -7995,6 +7995,7 @@ class VisualElement {
+                 feature.isMounted = false;
+             }
+         }
++        if (this.current && visualElementStore.get(this.current) === this) visualElementStore.delete(this.current);
+         this.current = null;
+     }
+     addChild(child) {
+diff --git a/dist/es/render/VisualElement.mjs b/dist/es/render/VisualElement.mjs
+index 682d35351e9b4675e7d7075a700c34071127f19e..eabab5f4704cb186d7f726a9fd94a2b7ff0ed3c2 100644
+--- a/dist/es/render/VisualElement.mjs
++++ b/dist/es/render/VisualElement.mjs
+@@ -254,6 +254,7 @@ class VisualElement {
+                 feature.isMounted = false;
+             }
+         }
++        if (this.current && visualElementStore.get(this.current) === this) visualElementStore.delete(this.current);
+         this.current = null;
+     }
+     addChild(child) {

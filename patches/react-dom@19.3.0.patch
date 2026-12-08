@@ -1,0 +1,42 @@
+diff --git a/cjs/react-dom-client.development.js b/cjs/react-dom-client.development.js
+index 4dd36a656f3fa9df683b45455831bcf1dedf33f7..549e67f28a8af8970cc03f33c8d81b465bb10c20 100644
+--- a/cjs/react-dom-client.development.js
++++ b/cjs/react-dom-client.development.js
+@@ -15384,6 +15384,7 @@
+       var alternate = fiber.alternate;
+       null !== alternate &&
+         ((fiber.alternate = null), detachFiberAfterEffects(alternate));
++      if (activeElementInst === fiber) lastSelection = activeElementInst = activeElement = null;
+       fiber.child = null;
+       fiber.deletions = null;
+       fiber.sibling = null;
+@@ -15399,6 +15400,8 @@
+       fiber.pendingProps = null;
+       fiber.stateNode = null;
+       fiber.updateQueue = null;
++      fiber.ref = null;
++      fiber.refCleanup = null;
+     }
+     function recursivelyTraverseDeletionEffects(
+       finishedRoot,
+diff --git a/cjs/react-dom-client.production.js b/cjs/react-dom-client.production.js
+index a2b010df6add576b3a364997c90fc0db841fed1c..7588fca650fe6b585f02cadb1cfad775a86f4442 100644
+--- a/cjs/react-dom-client.production.js
++++ b/cjs/react-dom-client.production.js
+@@ -10172,6 +10172,7 @@ function detachFiberAfterEffects(fiber) {
+   var alternate = fiber.alternate;
+   null !== alternate &&
+     ((fiber.alternate = null), detachFiberAfterEffects(alternate));
++  if (activeElementInst === fiber) lastSelection = activeElementInst = activeElement = null;
+   fiber.child = null;
+   fiber.deletions = null;
+   fiber.sibling = null;
+@@ -10186,6 +10187,8 @@ function detachFiberAfterEffects(fiber) {
+   fiber.pendingProps = null;
+   fiber.stateNode = null;
+   fiber.updateQueue = null;
++  fiber.ref = null;
++  fiber.refCleanup = null;
+ }
+ var hostParent = null,
+   hostParentIsContainer = !1;

@@ -1,0 +1,13 @@
+diff --git a/dist/core/reactivity/coreReactivityFeature.utils.js b/dist/core/reactivity/coreReactivityFeature.utils.js
+index a02b98bfed78ca92504e3823784097e1455ab896..0c7db33051e275907354abcc15229285ca0f9e26 100644
+--- a/dist/core/reactivity/coreReactivityFeature.utils.js
++++ b/dist/core/reactivity/coreReactivityFeature.utils.js
+@@ -12,7 +12,7 @@
+ function atomToStore(atom) {
+ 	const store = atom;
+ 	Object.defineProperty(atom, "state", { get() {
+-		return atom.get();
++		return this.get();
+ 	} });
+ 	if ("set" in atom) store.setState = atom.set.bind(atom);
+ 	return store;

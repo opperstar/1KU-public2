@@ -1,0 +1,141 @@
+diff --git a/build/modern/query.cjs b/build/modern/query.cjs
+index a0bbb10af682059bbde680ab1b2a5d639a92b1bd..5f8d26a449f52247b39ce20166ac40022eb78221 100644
+--- a/build/modern/query.cjs
++++ b/build/modern/query.cjs
+@@ -1,3 +1,4 @@
++const fetchSignalState = Symbol("fetchSignalState");
+ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+ const require_utils = require("./utils.cjs");
+ const require_notifyManager = require("./notifyManager.cjs");
+@@ -295,6 +296,11 @@ var Query = class extends require_removable.Removable {
+ 	* - If `options` is passed, it replaces the query's current options
+ 	*   before fetching.
+ 	*/
++	static #readFetchSignal() {
++		const { query, controller } = this[fetchSignalState];
++		query.#abortSignalConsumed = true;
++		return controller.signal;
++	}
+ 	async fetch(options, fetchOptions) {
+ 		if (this.state.fetchStatus !== "idle" && this.#retryer?.status() !== "rejected") {
+ 			if (this.state.data !== void 0 && fetchOptions?.cancelRefetch) this.cancel({ silent: true });
+@@ -313,12 +319,10 @@ var Query = class extends require_removable.Removable {
+ 		}
+ 		const abortController = new AbortController();
+ 		const addSignalProperty = (object) => {
++			Object.defineProperty(object, fetchSignalState, { value: { query: this, controller: abortController }, writable: true });
+ 			Object.defineProperty(object, "signal", {
+ 				enumerable: true,
+-				get: () => {
+-					this.#abortSignalConsumed = true;
+-					return abortController.signal;
+-				}
++				get: Query.#readFetchSignal
+ 			});
+ 		};
+ 		const fetchFn = () => {
+diff --git a/build/modern/query.js b/build/modern/query.js
+index 99348de209d8a4b3388a54ca46e661e29ca6fdce..523d07e1183c37480510124ef65afa097b21f858 100644
+--- a/build/modern/query.js
++++ b/build/modern/query.js
+@@ -1,3 +1,4 @@
++const fetchSignalState = Symbol("fetchSignalState");
+ import { ensureQueryFn, noop, replaceData, resolveQueryValue, skipToken, timeUntilStale } from "./utils.js";
+ import { notifyManager } from "./notifyManager.js";
+ import { CancelledError, canFetch, createRetryer } from "./retryer.js";
+@@ -294,6 +295,11 @@ var Query = class extends Removable {
+ 	* - If `options` is passed, it replaces the query's current options
+ 	*   before fetching.
+ 	*/
++	static #readFetchSignal() {
++		const { query, controller } = this[fetchSignalState];
++		query.#abortSignalConsumed = true;
++		return controller.signal;
++	}
+ 	async fetch(options, fetchOptions) {
+ 		if (this.state.fetchStatus !== "idle" && this.#retryer?.status() !== "rejected") {
+ 			if (this.state.data !== void 0 && fetchOptions?.cancelRefetch) this.cancel({ silent: true });
+@@ -312,12 +318,10 @@ var Query = class extends Removable {
+ 		}
+ 		const abortController = new AbortController();
+ 		const addSignalProperty = (object) => {
++			Object.defineProperty(object, fetchSignalState, { value: { query: this, controller: abortController }, writable: true });
+ 			Object.defineProperty(object, "signal", {
+ 				enumerable: true,
+-				get: () => {
+-					this.#abortSignalConsumed = true;
+-					return abortController.signal;
+-				}
++				get: Query.#readFetchSignal
+ 			});
+ 		};
+ 		const fetchFn = () => {
+diff --git a/src/retryer.ts b/src/retryer.ts
+--- a/src/retryer.ts
++++ b/src/retryer.ts
+@@ -16,6 +16,7 @@ interface RetryerConfig<TData = unknown, TError = DefaultError> {
+   retry?: RetryValue<TError>
+   retryDelay?: RetryDelayValue<TError>
+   networkMode: NetworkMode | undefined
++  continueWithoutFocus?: boolean
+   canRun: () => boolean
+ }
+ 
+diff --git a/src/mutation.ts b/src/mutation.ts
+--- a/src/mutation.ts
++++ b/src/mutation.ts
+@@ -310,6 +310,8 @@ export class Mutation<
+       retry: this.options.retry ?? 0,
+       retryDelay: this.options.retryDelay,
+       networkMode: this.options.networkMode,
++      // A local scoped write can follow its predecessor even after the View loses focus.
++      continueWithoutFocus: this.options.networkMode === 'always' && !!this.options.scope,
+       canRun: () => this.#mutationCache.canRun(this),
+     }))
+ 
+diff --git a/build/modern/retryer.js b/build/modern/retryer.js
+--- a/build/modern/retryer.js
++++ b/build/modern/retryer.js
+@@ -66,7 +66,7 @@ function createRetryer(config) {
+ 	const continueRetry = () => {
+ 		isRetryCancelled = false;
+ 	};
+-	const canContinue = () => focusManager.isFocused() && (config.networkMode === "always" || onlineManager.isOnline()) && config.canRun();
++	const canContinue = () => (config.continueWithoutFocus || focusManager.isFocused()) && (config.networkMode === "always" || onlineManager.isOnline()) && config.canRun();
+ 	const canStart = () => canFetch(config.networkMode) && config.canRun();
+ 	const resolve = (value) => {
+ 		if (!isResolved()) {
+diff --git a/build/modern/retryer.cjs b/build/modern/retryer.cjs
+--- a/build/modern/retryer.cjs
++++ b/build/modern/retryer.cjs
+@@ -67,7 +67,7 @@ function createRetryer(config) {
+ 	const continueRetry = () => {
+ 		isRetryCancelled = false;
+ 	};
+-	const canContinue = () => require_focusManager.focusManager.isFocused() && (config.networkMode === "always" || require_onlineManager.onlineManager.isOnline()) && config.canRun();
++	const canContinue = () => (config.continueWithoutFocus || require_focusManager.focusManager.isFocused()) && (config.networkMode === "always" || require_onlineManager.onlineManager.isOnline()) && config.canRun();
+ 	const canStart = () => canFetch(config.networkMode) && config.canRun();
+ 	const resolve = (value) => {
+ 		if (!isResolved()) {
+diff --git a/build/modern/mutation.js b/build/modern/mutation.js
+--- a/build/modern/mutation.js
++++ b/build/modern/mutation.js
+@@ -155,6 +155,7 @@ var Mutation = class extends Removable {
+ 			retry: this.options.retry ?? 0,
+ 			retryDelay: this.options.retryDelay,
+ 			networkMode: this.options.networkMode,
++			continueWithoutFocus: this.options.networkMode === "always" && !!this.options.scope,
+ 			canRun: () => this.#mutationCache.canRun(this)
+ 		});
+ 		const restored = this.state.status === "pending";
+diff --git a/build/modern/mutation.cjs b/build/modern/mutation.cjs
+--- a/build/modern/mutation.cjs
++++ b/build/modern/mutation.cjs
+@@ -156,6 +156,7 @@ var Mutation = class extends require_removable.Removable {
+ 			retry: this.options.retry ?? 0,
+ 			retryDelay: this.options.retryDelay,
+ 			networkMode: this.options.networkMode,
++			continueWithoutFocus: this.options.networkMode === "always" && !!this.options.scope,
+ 			canRun: () => this.#mutationCache.canRun(this)
+ 		});
+ 		const restored = this.state.status === "pending";

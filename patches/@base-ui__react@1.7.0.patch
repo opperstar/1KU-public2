@@ -1,0 +1,460 @@
+diff --git a/dialog/root/useDialogRoot.js b/dialog/root/useDialogRoot.js
+index eec1af05a08cd6abb489655ff159d61147cef87a..4b933a20825562a7cff0e060ba0d32b50b2f705d 100644
+--- a/dialog/root/useDialogRoot.js
++++ b/dialog/root/useDialogRoot.js
+@@ -9,6 +9,7 @@ exports.DialogInteractions = DialogInteractions;
+ var React = _interopRequireWildcard(require("react"));
+ var _useIsoLayoutEffect = require("@base-ui/utils/useIsoLayoutEffect");
+ var _useScrollLock = require("@base-ui/utils/useScrollLock");
++var _usePopupInert = require("../../utils/usePopupInert");
+ var _floatingUiReact = require("../../floating-ui-react");
+ var _utils = require("../../floating-ui-react/utils");
+ var _popups = require("../../utils/popups");
+@@ -76,7 +77,8 @@ function DialogInteractions({
+     },
+     escapeKey: isTopmost
+   });
+-  (0, _useScrollLock.useScrollLock)(open && modal === true, popupElement);
++  const inert = (0, _usePopupInert.usePopupInert)(open ? popupElement : null);
++  (0, _useScrollLock.useScrollLock)(open && modal === true && !inert, popupElement);
+ 
+   // Listen for nested open/close events on this store to maintain the counts.
+   // A close notification is an open notification with zeroed counts.
+diff --git a/dialog/root/useDialogRoot.mjs b/dialog/root/useDialogRoot.mjs
+index 839665934c427e1dcf0661b5df490d8c3c0e89a5..668c0a8b6e44d38f45c0f9bb1d7ef06c10372678 100644
+--- a/dialog/root/useDialogRoot.mjs
++++ b/dialog/root/useDialogRoot.mjs
+@@ -3,6 +3,7 @@
+ import * as React from 'react';
+ import { useIsoLayoutEffect } from '@base-ui/utils/useIsoLayoutEffect';
+ import { useScrollLock } from '@base-ui/utils/useScrollLock';
++import { usePopupInert } from '../../utils/usePopupInert.mjs';
+ import { useDismiss } from "../../floating-ui-react/index.mjs";
+ import { contains, getTarget } from "../../floating-ui-react/utils.mjs";
+ import { usePopupInteractionProps } from "../../utils/popups/index.mjs";
+@@ -70,7 +71,8 @@ export function DialogInteractions({
+     },
+     escapeKey: isTopmost
+   });
+-  useScrollLock(open && modal === true, popupElement);
++  const inert = usePopupInert(open ? popupElement : null);
++  useScrollLock(open && modal === true && !inert, popupElement);
+ 
+   // Listen for nested open/close events on this store to maintain the counts.
+   // A close notification is an open notification with zeroed counts.
+diff --git a/floating-ui-react/components/FloatingFocusManager.js b/floating-ui-react/components/FloatingFocusManager.js
+index 5d5b40c9500cd0f4f546dd62ef38d3900e3b6519..280e3bf955a1f870874b197620073ae33f10f0c4 100644
+--- a/floating-ui-react/components/FloatingFocusManager.js
++++ b/floating-ui-react/components/FloatingFocusManager.js
+@@ -29,6 +29,7 @@ var _reasons = require("../../internals/reasons");
+ var _createAttribute = require("../utils/createAttribute");
+ var _enqueueFocus = require("../utils/enqueueFocus");
+ var _markOthers = require("../utils/markOthers");
++var _usePopupInert = require("../../utils/usePopupInert");
+ var _FloatingPortal = require("./FloatingPortal");
+ var _FloatingTree = require("./FloatingTree");
+ var _constants = require("../../internals/constants");
+@@ -119,7 +120,7 @@ function FloatingFocusManager(props) {
+   const {
+     context,
+     children,
+-    disabled = false,
++    disabled: disabledProp = false,
+     initialFocus = true,
+     returnFocus = true,
+     restoreFocus = false,
+@@ -168,6 +169,8 @@ function FloatingFocusManager(props) {
+   const restoreFocusFrame = (0, _useAnimationFrame.useAnimationFrame)();
+   const isInsidePortal = portalContext != null;
+   const floatingFocusElement = (0, _element.getFloatingFocusElement)(floating);
++  const inert = (0, _usePopupInert.usePopupInert)(disabledProp ? null : floatingFocusElement);
++  const disabled = disabledProp || inert;
+   const getTabbableContent = (0, _useStableCallback.useStableCallback)((container = floatingFocusElement) => {
+     return container ? (0, _tabbable.tabbable)(container) : [];
+   });
+@@ -485,6 +488,7 @@ function FloatingFocusManager(props) {
+     }
+     return () => {
+       events.off('openchange', onOpenChangeLocal);
++      if ((0, _usePopupInert.isPopupInert)(floatingFocusElement)) return;
+       const activeEl = (0, _element.activeElement)(doc);
+       const insideElements = getResolvedInsideElements();
+       const isFocusInsideFloatingTree = (0, _element.contains)(floating, activeEl) || insideElements.some(element => element === activeEl || (0, _element.contains)(element, activeEl)) || tree && (0, _nodes.getNodeChildren)(tree.nodesRef.current, getNodeId(), false).some(node => (0, _element.contains)(node.context?.elements.floating, activeEl));
+diff --git a/floating-ui-react/components/FloatingFocusManager.mjs b/floating-ui-react/components/FloatingFocusManager.mjs
+index 8a6039fc4fb65de89bb4bfcca286ef819a54fcf4..d8c3759ab61529d9e31e6b9bba6ed536b2b15151 100644
+--- a/floating-ui-react/components/FloatingFocusManager.mjs
++++ b/floating-ui-react/components/FloatingFocusManager.mjs
+@@ -23,6 +23,7 @@ import { REASONS } from "../../internals/reasons.mjs";
+ import { createAttribute } from "../utils/createAttribute.mjs";
+ import { enqueueFocus } from "../utils/enqueueFocus.mjs";
+ import { markOthers } from "../utils/markOthers.mjs";
++import { usePopupInert, isPopupInert } from "../../utils/usePopupInert.mjs";
+ import { usePortalContext } from "./FloatingPortal.mjs";
+ import { useFloatingTree } from "./FloatingTree.mjs";
+ import { CLICK_TRIGGER_IDENTIFIER } from "../../internals/constants.mjs";
+@@ -113,7 +114,7 @@ export function FloatingFocusManager(props) {
+   const {
+     context,
+     children,
+-    disabled = false,
++    disabled: disabledProp = false,
+     initialFocus = true,
+     returnFocus = true,
+     restoreFocus = false,
+@@ -162,6 +163,8 @@ export function FloatingFocusManager(props) {
+   const restoreFocusFrame = useAnimationFrame();
+   const isInsidePortal = portalContext != null;
+   const floatingFocusElement = getFloatingFocusElement(floating);
++  const inert = usePopupInert(disabledProp ? null : floatingFocusElement);
++  const disabled = disabledProp || inert;
+   const getTabbableContent = useStableCallback((container = floatingFocusElement) => {
+     return container ? tabbable(container) : [];
+   });
+@@ -479,6 +482,7 @@ export function FloatingFocusManager(props) {
+     }
+     return () => {
+       events.off('openchange', onOpenChangeLocal);
++      if (isPopupInert(floatingFocusElement)) return;
+       const activeEl = activeElement(doc);
+       const insideElements = getResolvedInsideElements();
+       const isFocusInsideFloatingTree = contains(floating, activeEl) || insideElements.some(element => element === activeEl || contains(element, activeEl)) || tree && getNodeChildren(tree.nodesRef.current, getNodeId(), false).some(node => contains(node.context?.elements.floating, activeEl));
+diff --git a/floating-ui-react/hooks/useDismiss.js b/floating-ui-react/hooks/useDismiss.js
+index 0d73d657044fa97341f05eca43ae3b375b0b8d62..888092194e98bfc6ede8114ab0596ed10179d928 100644
+--- a/floating-ui-react/hooks/useDismiss.js
++++ b/floating-ui-react/hooks/useDismiss.js
+@@ -21,6 +21,7 @@ var _createBaseUIEventDetails = require("../../internals/createBaseUIEventDetail
+ var _reasons = require("../../internals/reasons");
+ var _createAttribute = require("../utils/createAttribute");
+ var _element = require("../utils/element");
++var _usePopupInert = require("../../utils/usePopupInert");
+ var _event = require("../utils/event");
+ var _nodes = require("../utils/nodes");
+ function alwaysFalse() {
+@@ -39,7 +40,7 @@ function normalizeProp(normalizable) {
+  */
+ function useDismiss(context, props = {}) {
+   const {
+-    enabled = true,
++    enabled: enabledProp = true,
+     escapeKey = true,
+     outsidePress: outsidePressProp = true,
+     outsidePressEvent = 'sloppy',
+@@ -50,6 +51,8 @@ function useDismiss(context, props = {}) {
+   const store = 'rootStore' in context ? context.rootStore : context;
+   const open = store.useState('open');
+   const floatingElement = store.useState('floatingElement');
++  const inert = (0, _usePopupInert.usePopupInert)(open ? floatingElement : null);
++  const enabled = enabledProp && !inert;
+   const {
+     dataRef
+   } = store.context;
+@@ -116,15 +119,13 @@ function useDismiss(context, props = {}) {
+     dataRef.current.insideReactTree = true;
+     clearInsideReactTreeTimeout.start(0, clearInsideReactTree);
+   });
+-  const markPressStartedInsideReactTree = (0, _useStableCallback.useStableCallback)(event => {
++  const markPressStartedInside = (0, _useStableCallback.useStableCallback)(event => {
+     if (!open || !enabled || event.button !== 0) {
+       return;
+     }
+-    const target = (0, _element.getTarget)(event.nativeEvent);
+-
+-    // Only treat presses that start within the floating DOM subtree as inside.
+-    // This avoids suppressing parent dismissal when interacting with nested portals.
+-    if (!(0, _element.contains)(store.select('floatingElement'), target)) {
++    // Native slot content belongs to the composed path, not the popup DOM subtree.
++    // React portals outside this path must retain their existing dismissal semantics.
++    if (!(0, _element.isEventTargetWithin)(event, store.select('floatingElement'))) {
+       return;
+     }
+     if (!pressStartedInsideRef.current) {
+@@ -329,6 +330,9 @@ function useDismiss(context, props = {}) {
+     }
+     function closeOnPressOutsideCapture(event) {
+       cancelDismissOnEndTimeout.clear();
++      if (event.type === 'pointerdown' || event.type === 'mousedown') {
++        markPressStartedInside(event);
++      }
+       if (event.type === 'pointerdown') {
+         currentPointerTypeRef.current = event.pointerType;
+       }
+@@ -425,7 +429,7 @@ function useDismiss(context, props = {}) {
+       suppressNextOutsideClickRef.current = false;
+       clearInsideReactTree();
+     };
+-  }, [dataRef, floatingElement, escapeKey, outsidePressEnabled, outsidePress, open, enabled, escapeKeyBubbles, outsidePressBubbles, closeOnEscapeKeyDown, clearInsideReactTree, getOutsidePressEventProp, hasBlockingChild, isEventWithinOwnElements, tree, store, cancelDismissOnEndTimeout]);
++  }, [dataRef, floatingElement, escapeKey, outsidePressEnabled, outsidePress, open, enabled, escapeKeyBubbles, outsidePressBubbles, closeOnEscapeKeyDown, clearInsideReactTree, getOutsidePressEventProp, hasBlockingChild, isEventWithinOwnElements, tree, store, cancelDismissOnEndTimeout, markPressStartedInside]);
+   const reference = React.useMemo(() => ({
+     onKeyDown: closeOnEscapeKeyDown,
+     onPointerDown: closeOnReferencePress,
+@@ -439,18 +443,12 @@ function useDismiss(context, props = {}) {
+     onPointerDown: markInsidePressStartPrevented,
+     onMouseDown: markInsidePressStartPrevented,
+     onClickCapture: markInsideReactTree,
+-    onMouseDownCapture(event) {
+-      markInsideReactTree();
+-      markPressStartedInsideReactTree(event);
+-    },
+-    onPointerDownCapture(event) {
+-      markInsideReactTree();
+-      markPressStartedInsideReactTree(event);
+-    },
++    onMouseDownCapture: markInsideReactTree,
++    onPointerDownCapture: markInsideReactTree,
+     onMouseUpCapture: markInsideReactTree,
+     onTouchEndCapture: markInsideReactTree,
+     onTouchMoveCapture: markInsideReactTree
+-  }), [closeOnEscapeKeyDown, markInsideReactTree, markPressStartedInsideReactTree, markInsidePressStartPrevented]);
++  }), [closeOnEscapeKeyDown, markInsideReactTree, markInsidePressStartPrevented]);
+   return React.useMemo(() => enabled ? {
+     reference,
+     floating,
+diff --git a/floating-ui-react/hooks/useDismiss.mjs b/floating-ui-react/hooks/useDismiss.mjs
+index 1cefc153723254ac3f4b43f2eaa7709adfb098f3..5af0de3ff56b3b8c82c1dd1edca6a670ac30b659 100644
+--- a/floating-ui-react/hooks/useDismiss.mjs
++++ b/floating-ui-react/hooks/useDismiss.mjs
+@@ -16,6 +16,7 @@ import { createAttribute } from "../utils/createAttribute.mjs";
+ import { contains, getTarget, isEventTargetWithin, isRootElement } from "../utils/element.mjs";
+ import { isReactEvent } from "../utils/event.mjs";
+ import { getNodeChildren } from "../utils/nodes.mjs";
++import { usePopupInert } from "../../utils/usePopupInert.mjs";
+ function alwaysFalse() {
+   return false;
+ }
+@@ -32,7 +33,7 @@ export function normalizeProp(normalizable) {
+  */
+ export function useDismiss(context, props = {}) {
+   const {
+-    enabled = true,
++    enabled: enabledProp = true,
+     escapeKey = true,
+     outsidePress: outsidePressProp = true,
+     outsidePressEvent = 'sloppy',
+@@ -43,6 +44,8 @@ export function useDismiss(context, props = {}) {
+   const store = 'rootStore' in context ? context.rootStore : context;
+   const open = store.useState('open');
+   const floatingElement = store.useState('floatingElement');
++  const inert = usePopupInert(open ? floatingElement : null);
++  const enabled = enabledProp && !inert;
+   const {
+     dataRef
+   } = store.context;
+@@ -109,15 +112,13 @@ export function useDismiss(context, props = {}) {
+     dataRef.current.insideReactTree = true;
+     clearInsideReactTreeTimeout.start(0, clearInsideReactTree);
+   });
+-  const markPressStartedInsideReactTree = useStableCallback(event => {
++  const markPressStartedInside = useStableCallback(event => {
+     if (!open || !enabled || event.button !== 0) {
+       return;
+     }
+-    const target = getTarget(event.nativeEvent);
+-
+-    // Only treat presses that start within the floating DOM subtree as inside.
+-    // This avoids suppressing parent dismissal when interacting with nested portals.
+-    if (!contains(store.select('floatingElement'), target)) {
++    // Native slot content belongs to the composed path, not the popup DOM subtree.
++    // React portals outside this path must retain their existing dismissal semantics.
++    if (!isEventTargetWithin(event, store.select('floatingElement'))) {
+       return;
+     }
+     if (!pressStartedInsideRef.current) {
+@@ -322,6 +323,9 @@ export function useDismiss(context, props = {}) {
+     }
+     function closeOnPressOutsideCapture(event) {
+       cancelDismissOnEndTimeout.clear();
++      if (event.type === 'pointerdown' || event.type === 'mousedown') {
++        markPressStartedInside(event);
++      }
+       if (event.type === 'pointerdown') {
+         currentPointerTypeRef.current = event.pointerType;
+       }
+@@ -418,7 +422,7 @@ export function useDismiss(context, props = {}) {
+       suppressNextOutsideClickRef.current = false;
+       clearInsideReactTree();
+     };
+-  }, [dataRef, floatingElement, escapeKey, outsidePressEnabled, outsidePress, open, enabled, escapeKeyBubbles, outsidePressBubbles, closeOnEscapeKeyDown, clearInsideReactTree, getOutsidePressEventProp, hasBlockingChild, isEventWithinOwnElements, tree, store, cancelDismissOnEndTimeout]);
++  }, [dataRef, floatingElement, escapeKey, outsidePressEnabled, outsidePress, open, enabled, escapeKeyBubbles, outsidePressBubbles, closeOnEscapeKeyDown, clearInsideReactTree, getOutsidePressEventProp, hasBlockingChild, isEventWithinOwnElements, tree, store, cancelDismissOnEndTimeout, markPressStartedInside]);
+   const reference = React.useMemo(() => ({
+     onKeyDown: closeOnEscapeKeyDown,
+     onPointerDown: closeOnReferencePress,
+@@ -432,18 +436,12 @@ export function useDismiss(context, props = {}) {
+     onPointerDown: markInsidePressStartPrevented,
+     onMouseDown: markInsidePressStartPrevented,
+     onClickCapture: markInsideReactTree,
+-    onMouseDownCapture(event) {
+-      markInsideReactTree();
+-      markPressStartedInsideReactTree(event);
+-    },
+-    onPointerDownCapture(event) {
+-      markInsideReactTree();
+-      markPressStartedInsideReactTree(event);
+-    },
++    onMouseDownCapture: markInsideReactTree,
++    onPointerDownCapture: markInsideReactTree,
+     onMouseUpCapture: markInsideReactTree,
+     onTouchEndCapture: markInsideReactTree,
+     onTouchMoveCapture: markInsideReactTree
+-  }), [closeOnEscapeKeyDown, markInsideReactTree, markPressStartedInsideReactTree, markInsidePressStartPrevented]);
++  }), [closeOnEscapeKeyDown, markInsideReactTree, markInsidePressStartPrevented]);
+   return React.useMemo(() => enabled ? {
+     reference,
+     floating,
+diff --git a/menu/root/MenuRoot.js b/menu/root/MenuRoot.js
+index dde04eddca58a7c55b4a997708628cb37c2f06d4..a3e2d5d453f2cb8bf27406f074992bf1e3363d62 100644
+--- a/menu/root/MenuRoot.js
++++ b/menu/root/MenuRoot.js
+@@ -57,7 +57,7 @@ const MenuRoot = exports.MenuRoot = (0, _fastHooks.fastComponent)(function MenuR
+   const menubarContext = (0, _MenubarContext.useMenubarContext)(true);
+   const isSubmenu = (0, _MenuSubmenuRootContext.useMenuSubmenuRootContext)();
+   const parentFromContext = React.useMemo(() => {
+-    if (isSubmenu && parentMenuRootContext) {
++    if (isSubmenu && parentMenuRootContext && isSubmenu.parentMenu === parentMenuRootContext.store) {
+       return {
+         type: 'menu',
+         store: parentMenuRootContext.store
+@@ -283,7 +283,8 @@ const MenuRoot = exports.MenuRoot = (0, _fastHooks.fastComponent)(function MenuR
+       escapeKey: closeParentOnEsc && parent.type === 'menu'
+     },
+     outsidePress() {
+-      if (parent.type !== 'context-menu' || openEventRef.current?.type === 'contextmenu') {
++      // Programmatic opens have no initiating press to protect from dismissal.
++      if (parent.type !== 'context-menu' || openEventRef.current == null || openEventRef.current.type === 'contextmenu') {
+         return true;
+       }
+       return allowOutsidePressDismissalRef.current;
+diff --git a/menu/root/MenuRoot.mjs b/menu/root/MenuRoot.mjs
+index 96dc92bb57451320ab8b68b6dfa028748ddda088..8b99139b7027feb899f1778998bdeb91f7ccd78f 100644
+--- a/menu/root/MenuRoot.mjs
++++ b/menu/root/MenuRoot.mjs
+@@ -52,7 +52,7 @@ export const MenuRoot = fastComponent(function MenuRoot(props) {
+   const menubarContext = useMenubarContext(true);
+   const isSubmenu = useMenuSubmenuRootContext();
+   const parentFromContext = React.useMemo(() => {
+-    if (isSubmenu && parentMenuRootContext) {
++    if (isSubmenu && parentMenuRootContext && isSubmenu.parentMenu === parentMenuRootContext.store) {
+       return {
+         type: 'menu',
+         store: parentMenuRootContext.store
+@@ -278,7 +278,8 @@ export const MenuRoot = fastComponent(function MenuRoot(props) {
+       escapeKey: closeParentOnEsc && parent.type === 'menu'
+     },
+     outsidePress() {
+-      if (parent.type !== 'context-menu' || openEventRef.current?.type === 'contextmenu') {
++      // Programmatic opens have no initiating press to protect from dismissal.
++      if (parent.type !== 'context-menu' || openEventRef.current == null || openEventRef.current.type === 'contextmenu') {
+         return true;
+       }
+       return allowOutsidePressDismissalRef.current;
+diff --git a/utils/useAnchoredPopupScrollLock.js b/utils/useAnchoredPopupScrollLock.js
+index 70b8f13ad0b050a7c832fec216b6966f83dbd683..9a08586c6ab06860c6543b7a4d0baff3a23744a2 100644
+--- a/utils/useAnchoredPopupScrollLock.js
++++ b/utils/useAnchoredPopupScrollLock.js
+@@ -10,6 +10,7 @@ var React = _interopRequireWildcard(require("react"));
+ var _owner = require("@base-ui/utils/owner");
+ var _useScrollLock = require("@base-ui/utils/useScrollLock");
+ var _useIsoLayoutEffect = require("@base-ui/utils/useIsoLayoutEffect");
++var _usePopupInert = require("./usePopupInert");
+ // Touch-opened popups normally avoid scroll locking so users can still swipe outside to dismiss.
+ // This hook re-enables scroll lock only when the popup is effectively full-width.
+ // Treat popups with up to 20px of total horizontal gutter as full-width so common ~10px side
+@@ -32,5 +33,6 @@ function useAnchoredPopupScrollLock(enabled, touchOpen, positionerElement, refer
+     const popupWidth = positionerElement.offsetWidth;
+     setTouchOpenShouldLockScroll(viewportWidth > 0 && popupWidth > 0 && popupWidth >= viewportWidth - VIEWPORT_WIDTH_TOLERANCE_PX);
+   }, [enabled, touchOpen, positionerElement]);
+-  (0, _useScrollLock.useScrollLock)(enabled && (!touchOpen || touchOpenShouldLockScroll), referenceElement);
++  const inert = (0, _usePopupInert.usePopupInert)(enabled ? positionerElement : null);
++  (0, _useScrollLock.useScrollLock)(enabled && !inert && (!touchOpen || touchOpenShouldLockScroll), referenceElement);
+ }
+diff --git a/utils/useAnchoredPopupScrollLock.mjs b/utils/useAnchoredPopupScrollLock.mjs
+index 98ccc072b8e45f501a7bef87c665b25831c04c88..1e71159be096e242a5b7c1021cc861554967860f 100644
+--- a/utils/useAnchoredPopupScrollLock.mjs
++++ b/utils/useAnchoredPopupScrollLock.mjs
+@@ -4,6 +4,7 @@ import * as React from 'react';
+ import { ownerDocument } from '@base-ui/utils/owner';
+ import { useScrollLock } from '@base-ui/utils/useScrollLock';
+ import { useIsoLayoutEffect } from '@base-ui/utils/useIsoLayoutEffect';
++import { usePopupInert } from './usePopupInert.mjs';
+ 
+ // Touch-opened popups normally avoid scroll locking so users can still swipe outside to dismiss.
+ // This hook re-enables scroll lock only when the popup is effectively full-width.
+@@ -27,5 +28,6 @@ export function useAnchoredPopupScrollLock(enabled, touchOpen, positionerElement
+     const popupWidth = positionerElement.offsetWidth;
+     setTouchOpenShouldLockScroll(viewportWidth > 0 && popupWidth > 0 && popupWidth >= viewportWidth - VIEWPORT_WIDTH_TOLERANCE_PX);
+   }, [enabled, touchOpen, positionerElement]);
+-  useScrollLock(enabled && (!touchOpen || touchOpenShouldLockScroll), referenceElement);
++  const inert = usePopupInert(enabled ? positionerElement : null);
++  useScrollLock(enabled && !inert && (!touchOpen || touchOpenShouldLockScroll), referenceElement);
+ }
+diff --git a/utils/usePopupInert.js b/utils/usePopupInert.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..a21cc83eb3a848e0586a214c58f51e65c574d234
+--- /dev/null
++++ b/utils/usePopupInert.js
+@@ -0,0 +1,32 @@
++"use strict";
++'use client';
++
++Object.defineProperty(exports, "__esModule", { value: true });
++exports.isPopupInert = isPopupInert;
++exports.usePopupInert = usePopupInert;
++var React = require('react');
++
++function parentElement(element) {
++  return element.parentElement || element.getRootNode()?.host || null;
++}
++
++function isPopupInert(element) {
++  for (let node = element; node; node = parentElement(node)) {
++    if (node.hasAttribute('inert')) return true;
++  }
++  return false;
++}
++
++// Native inert crosses portal/ShadowRoot boundaries; document-level popup effects must pause too.
++function usePopupInert(element) {
++  const subscribe = React.useCallback(listener => {
++    if (!element) return () => {};
++    const observer = new element.ownerDocument.defaultView.MutationObserver(listener);
++    for (let node = element; node; node = parentElement(node)) {
++      observer.observe(node, { attributes: true, attributeFilter: ['inert'] });
++    }
++    return () => observer.disconnect();
++  }, [element]);
++  const getSnapshot = React.useCallback(() => isPopupInert(element), [element]);
++  return React.useSyncExternalStore(subscribe, getSnapshot, () => false);
++}
+diff --git a/utils/usePopupInert.mjs b/utils/usePopupInert.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..813aef12c00a5ca2903dd4ac9800ef3ba11a557a
+--- /dev/null
++++ b/utils/usePopupInert.mjs
+@@ -0,0 +1,28 @@
++'use client';
++
++import * as React from 'react';
++
++function parentElement(element) {
++  return element.parentElement || element.getRootNode()?.host || null;
++}
++
++export function isPopupInert(element) {
++  for (let node = element; node; node = parentElement(node)) {
++    if (node.hasAttribute('inert')) return true;
++  }
++  return false;
++}
++
++// Native inert crosses portal/ShadowRoot boundaries; document-level popup effects must pause too.
++export function usePopupInert(element) {
++  const subscribe = React.useCallback(listener => {
++    if (!element) return () => {};
++    const observer = new element.ownerDocument.defaultView.MutationObserver(listener);
++    for (let node = element; node; node = parentElement(node)) {
++      observer.observe(node, { attributes: true, attributeFilter: ['inert'] });
++    }
++    return () => observer.disconnect();
++  }, [element]);
++  const getSnapshot = React.useCallback(() => isPopupInert(element), [element]);
++  return React.useSyncExternalStore(subscribe, getSnapshot, () => false);
++}
